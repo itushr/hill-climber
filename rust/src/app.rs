@@ -126,6 +126,18 @@ impl TekdiGame {
     }
 
     #[func]
+    pub fn next_vehicle(&mut self) {
+        self.selected_vehicle = self.selected_vehicle.next();
+        self.start_run();
+    }
+
+    #[func]
+    pub fn prev_vehicle(&mut self) {
+        self.selected_vehicle = self.selected_vehicle.prev();
+        self.start_run();
+    }
+
+    #[func]
     pub fn launch_vehicle_for_test(&mut self, vy: f32) {
         if let Some(vehicle) = self.vehicle.as_mut() {
             vehicle.apply_vertical_launch(vy);

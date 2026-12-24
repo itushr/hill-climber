@@ -1,3 +1,4 @@
+pub mod bike;
 pub mod buggy;
 
 use godot::classes::RigidBody2D;
@@ -6,10 +7,11 @@ use godot::prelude::*;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum VehicleId {
     Buggy,
+    Bike,
 }
 
 impl VehicleId {
-    pub const ALL: &'static [VehicleId] = &[VehicleId::Buggy];
+    pub const ALL: &'static [VehicleId] = &[VehicleId::Buggy, VehicleId::Bike];
 
     pub fn next(self) -> Self {
         let idx = Self::ALL.iter().position(|&id| id == self).unwrap_or(0);
@@ -24,6 +26,7 @@ impl VehicleId {
     pub fn props(self) -> VehicleProps {
         match self {
             VehicleId::Buggy => buggy::props(),
+            VehicleId::Bike => bike::props(),
         }
     }
 }
