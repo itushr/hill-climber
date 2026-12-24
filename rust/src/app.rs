@@ -138,6 +138,20 @@ impl TekdiGame {
     }
 
     #[func]
+    pub fn next_scene(&mut self) {
+        self.selected_scene = self.selected_scene.next();
+        self.rebuild_backdrop();
+        self.start_run();
+    }
+
+    #[func]
+    pub fn prev_scene(&mut self) {
+        self.selected_scene = self.selected_scene.prev();
+        self.rebuild_backdrop();
+        self.start_run();
+    }
+
+    #[func]
     pub fn launch_vehicle_for_test(&mut self, vy: f32) {
         if let Some(vehicle) = self.vehicle.as_mut() {
             vehicle.apply_vertical_launch(vy);

@@ -1,4 +1,5 @@
 pub mod countryside;
+pub mod mars;
 
 use godot::classes::CanvasLayer;
 use godot::prelude::*;
@@ -6,10 +7,11 @@ use godot::prelude::*;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SceneId {
     Countryside,
+    Mars,
 }
 
 impl SceneId {
-    pub const ALL: &'static [SceneId] = &[SceneId::Countryside];
+    pub const ALL: &'static [SceneId] = &[SceneId::Countryside, SceneId::Mars];
 
     pub fn next(self) -> Self {
         let idx = Self::ALL.iter().position(|&id| id == self).unwrap_or(0);
@@ -24,6 +26,7 @@ impl SceneId {
     pub fn props(self) -> SceneProps {
         match self {
             SceneId::Countryside => countryside::props(),
+            SceneId::Mars => mars::props(),
         }
     }
 }
