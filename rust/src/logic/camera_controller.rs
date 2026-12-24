@@ -16,18 +16,18 @@ impl CameraController {
     }
 
     pub fn snap_for_home(&mut self, vehicle_pos: Vector2) {
-        self.camera.set_position(vehicle_pos + Vector2::new(70.0, 20.0));
-        self.camera.set_zoom(Vector2::new(1.12, 1.12));
+        self.camera.set_position(vehicle_pos + Vector2::new(25.0, 58.0));
+        self.camera.set_zoom(Vector2::new(1.06, 1.06));
     }
 
     pub fn update_home(&mut self, dt: f32, vehicle_pos: Vector2) {
-        let target = vehicle_pos + Vector2::new(70.0, 20.0);
+        let target = vehicle_pos + Vector2::new(25.0, 58.0);
         let cur = self.camera.get_position();
         self.camera
             .set_position(cur.lerp(target, (dt * 6.0).clamp(0.0, 1.0)));
 
         let cur_zoom = self.camera.get_zoom();
-        let target_zoom = Vector2::new(1.12, 1.12);
+        let target_zoom = Vector2::new(1.06, 1.06);
         self.camera
             .set_zoom(cur_zoom.lerp(target_zoom, (dt * 4.0).clamp(0.0, 1.0)));
     }

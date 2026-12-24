@@ -59,21 +59,31 @@ pub fn build_backdrop(layer: &mut CanvasLayer) {
     sky.set_color(Color::from_rgba(0.84, 0.56, 0.42, 1.0));
     layer.add_child(&sky);
 
-    // Deeper upper-atmosphere band for high-altitude depth.
-    let mut upper = ColorRect::new_alloc();
-    upper.set_anchors_preset(LayoutPreset::TOP_WIDE);
-    upper.set_position(Vector2::new(0.0, 0.0));
-    upper.set_size(Vector2::new(2400.0, 210.0));
-    upper.set_color(Color::from_rgba(0.62, 0.34, 0.28, 0.48));
-    layer.add_child(&upper);
+    // Smooth layered atmospheric twilight gradient near the top of the Martian sky.
+    for (height, alpha) in [
+        (320.0, 0.08),
+        (240.0, 0.10),
+        (170.0, 0.13),
+        (110.0, 0.16),
+        (60.0, 0.18),
+    ] {
+        let mut band = ColorRect::new_alloc();
+        band.set_anchors_preset(LayoutPreset::TOP_WIDE);
+        band.set_position(Vector2::new(0.0, 0.0));
+        band.set_size(Vector2::new(2400.0, height));
+        band.set_color(Color::from_rgba(0.54, 0.28, 0.22, alpha));
+        layer.add_child(&band);
+    }
 
-    // Dusty terracotta horizon haze.
-    let mut haze = ColorRect::new_alloc();
-    haze.set_anchors_preset(LayoutPreset::BOTTOM_WIDE);
-    haze.set_position(Vector2::new(0.0, -250.0));
-    haze.set_size(Vector2::new(2400.0, 270.0));
-    haze.set_color(Color::from_rgba(0.75, 0.44, 0.32, 0.52));
-    layer.add_child(&haze);
+    // Soft dusty terracotta horizon haze layers.
+    for (top_offset, height, alpha) in [(-280.0, 300.0, 0.14), (-190.0, 210.0, 0.18)] {
+        let mut haze = ColorRect::new_alloc();
+        haze.set_anchors_preset(LayoutPreset::BOTTOM_WIDE);
+        haze.set_position(Vector2::new(0.0, top_offset));
+        haze.set_size(Vector2::new(2400.0, height));
+        haze.set_color(Color::from_rgba(0.70, 0.39, 0.27, alpha));
+        layer.add_child(&haze);
+    }
 
     let mut decor = Node2D::new_alloc();
     decor.set_name("MarsBackdrop");

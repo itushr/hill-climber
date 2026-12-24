@@ -154,10 +154,6 @@ impl ActiveVehicle {
         self.root.queue_free();
     }
 
-    pub fn props(&self) -> VehicleProps {
-        self.props
-    }
-
     pub fn chassis_position(&self) -> Vector2 {
         self.chassis.get_global_position()
     }

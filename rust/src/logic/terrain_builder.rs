@@ -47,10 +47,6 @@ impl TerrainBuilder {
         self.reset();
     }
 
-    pub fn sample_height(&self, x: f32) -> f32 {
-        (self.scene.sample_height)(x)
-    }
-
     pub fn update_around(&mut self, focus_x: f32) {
         let center_chunk = (focus_x / CHUNK_WIDTH).floor() as i32;
         let min_chunk = (center_chunk - KEEP_BEHIND_CHUNKS).max(-1);
