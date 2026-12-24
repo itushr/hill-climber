@@ -1,17 +1,22 @@
 use godot::builtin::Side;
 use godot::classes::{
-    Button, CanvasLayer, ColorRect, Control, HBoxContainer, Label, MarginContainer, Node2D,
-    PanelContainer, StyleBox, StyleBoxFlat, VBoxContainer,
+    Button, CanvasLayer, Control, HBoxContainer, Label, Node2D, PanelContainer, Polygon2D,
+    StyleBox, StyleBoxFlat, VBoxContainer,
     box_container::AlignmentMode,
     control::{FocusMode, LayoutPreset, MouseFilter, SizeFlags},
 };
-use godot::global::HorizontalAlignment;
+use godot::global::{HorizontalAlignment, VerticalAlignment};
 use godot::prelude::*;
 
-use crate::scenes::{SceneId, SceneProps};
-use crate::vehicles::{VehicleId, VehicleProps};
+use crate::scenes::SceneConfig;
+use crate::vehicles::{VehicleConfig, build_vehicle_card_preview};
 
-const STAT_BAR_WIDTH: f32 = 200.0;
+const PHOTO_W: f32 = 186.0;
+const PHOTO_H: f32 = 120.0;
+const PHOTO_FRAME_PAD: f32 = 6.0;
+const CHANGE_BAR_H: f32 = 34.0;
+const PLAY_BTN_W: f32 = 188.0;
+const PLAY_BTN_H: f32 = 60.0;
 
 pub struct HomeScreenCallbacks {
     pub on_prev_vehicle: Callable,
@@ -23,22 +28,8 @@ pub struct HomeScreenCallbacks {
 
 pub struct HomeScreen {
     layer: Gd<CanvasLayer>,
-    // Vehicle card dynamic controls
-    vehicle_index_label: Gd<Label>,
-    vehicle_name_label: Gd<Label>,
-    vehicle_tagline_label: Gd<Label>,
-    power_fill: Gd<ColorRect>,
-    brakes_fill: Gd<ColorRect>,
-    agility_fill: Gd<ColorRect>,
-    // Scene card dynamic controls
-    scene_index_label: Gd<Label>,
-    scene_name_label: Gd<Label>,
-    scene_subtitle_label: Gd<Label>,
-    scene_swatch_sky: Gd<ColorRect>,
-    scene_swatch_accent: Gd<ColorRect>,
-    scene_swatch_horizon: Gd<ColorRect>,
-    scene_gravity_label: Gd<Label>,
-    scene_grip_label: Gd<Label>,
+    vehicle_photo_stage: Gd<Node2D>,
+    scene_photo_stage: Gd<Node2D>,
 }
 
 impl HomeScreen {
@@ -47,118 +38,56 @@ impl HomeScreen {
         layer.set_name("HomeScreenLayer");
         layer.set_layer(20);
 
-        // Fullscreen container anchored across viewport.
         let mut root = Control::new_alloc();
         root.set_name("HomeRoot");
         root.set_anchors_preset(LayoutPreset::FULL_RECT);
         root.set_mouse_filter(MouseFilter::IGNORE);
         layer.add_child(&root);
 
-        // --- Top Game Title Banner ---
-        let mut title_box = VBoxContainer::new_alloc();
-        title_box.set_name("TitleBanner");
-        title_box.set_anchors_preset(LayoutPreset::TOP_WIDE);
-        title_box.set_offset(Side::TOP, 26.0);
-        title_box.set_offset(Side::BOTTOM, 140.0);
-        title_box.set_alignment(AlignmentMode::CENTER);
-        title_box.add_theme_constant_override("separation", 4);
-        title_box.set_mouse_filter(MouseFilter::IGNORE);
+        // --- Bottom-Left: Two sharp-cornered photograph cards side by side ---
+        let card_total_h = PHOTO_H + PHOTO_FRAME_PAD * 2.0 + CHANGE_BAR_H + 6.0;
+        let card_total_w = PHOTO_W + PHOTO_FRAME_PAD * 2.0;
 
-        let mut title_label = Label::new_alloc();
-        title_label.set_name("GameTitle");
-        title_label.set_text("TEKDI");
-        title_label.set_horizontal_alignment(HorizontalAlignment::CENTER);
-        title_label.add_theme_font_size_override("font_size", 62);
-        title_label.add_theme_color_override("font_color", Color::BLACK);
-        title_box.add_child(&title_label);
+        let mut left_dock = HBoxContainer::new_alloc();
+        left_dock.set_name("CardsDock");
+        left_dock.set_anchors_preset(LayoutPreset::BOTTOM_LEFT);
+        left_dock.set_offset(Side::LEFT, 28.0);
+        left_dock.set_offset(Side::RIGHT, 28.0 + card_total_w * 2.0 + 18.0);
+        left_dock.set_offset(Side::TOP, -(card_total_h + 24.0));
+        left_dock.set_offset(Side::BOTTOM, -24.0);
+        left_dock.add_theme_constant_override("separation", 18);
+        left_dock.set_mouse_filter(MouseFilter::IGNORE);
 
-        // Crisp decorative underline under title.
-        let mut rule_row = HBoxContainer::new_alloc();
-        rule_row.set_alignment(AlignmentMode::CENTER);
-        rule_row.set_mouse_filter(MouseFilter::IGNORE);
-        let mut rule = ColorRect::new_alloc();
-        rule.set_custom_minimum_size(Vector2::new(110.0, 4.0));
-        rule.set_color(Color::BLACK);
-        rule_row.add_child(&rule);
-        title_box.add_child(&rule_row);
+        let (vehicle_card, vehicle_photo_stage) = build_photo_selector_card(
+            "VehicleCard",
+            "PrevVehicleBtn",
+            "NextVehicleBtn",
+            cb.on_prev_vehicle,
+            cb.on_next_vehicle,
+        );
+        left_dock.add_child(&vehicle_card);
 
-        let mut subtitle = Label::new_alloc();
-        subtitle.set_text("SELECT YOUR RIDE & STAGE");
-        subtitle.set_horizontal_alignment(HorizontalAlignment::CENTER);
-        subtitle.add_theme_font_size_override("font_size", 13);
-        subtitle.add_theme_color_override("font_color", Color::from_rgba(0.12, 0.12, 0.12, 0.78));
-        title_box.add_child(&subtitle);
+        let (scene_card, scene_photo_stage) = build_photo_selector_card(
+            "SceneCard",
+            "PrevSceneBtn",
+            "NextSceneBtn",
+            cb.on_prev_scene,
+            cb.on_next_scene,
+        );
+        left_dock.add_child(&scene_card);
 
-        root.add_child(&title_box);
+        root.add_child(&left_dock);
 
-        // --- Bottom-Edge Dock (Two Cards + Prominent Play Button) ---
-        let mut bottom_margin = MarginContainer::new_alloc();
-        bottom_margin.set_name("BottomDock");
-        bottom_margin.set_anchors_preset(LayoutPreset::BOTTOM_WIDE);
-        bottom_margin.set_offset(Side::TOP, -210.0);
-        bottom_margin.set_offset(Side::BOTTOM, 0.0);
-        bottom_margin.add_theme_constant_override("margin_left", 28);
-        bottom_margin.add_theme_constant_override("margin_right", 28);
-        bottom_margin.add_theme_constant_override("margin_bottom", 22);
-        bottom_margin.add_theme_constant_override("margin_top", 8);
-        bottom_margin.set_mouse_filter(MouseFilter::IGNORE);
+        // --- Bottom-Right: Tactile in-game PLAY button (not a card) ---
+        let play_wrap = build_in_game_play_button(cb.on_play);
+        root.add_child(&play_wrap);
 
-        let mut dock_row = HBoxContainer::new_alloc();
-        dock_row.set_name("DockRow");
-        dock_row.set_alignment(AlignmentMode::CENTER);
-        dock_row.add_theme_constant_override("separation", 18);
-        dock_row.set_mouse_filter(MouseFilter::IGNORE);
-
-        // --- Card 1: Vehicle Selector Card ---
-        let (
-            vehicle_card,
-            vehicle_index_label,
-            vehicle_name_label,
-            vehicle_tagline_label,
-            power_fill,
-            brakes_fill,
-            agility_fill,
-        ) = build_vehicle_card(cb.on_prev_vehicle, cb.on_next_vehicle);
-        dock_row.add_child(&vehicle_card);
-
-        // --- Card 2: Scene Selector Card ---
-        let (
-            scene_card,
-            scene_index_label,
-            scene_name_label,
-            scene_subtitle_label,
-            scene_swatch_sky,
-            scene_swatch_accent,
-            scene_swatch_horizon,
-            scene_gravity_label,
-            scene_grip_label,
-        ) = build_scene_card(cb.on_prev_scene, cb.on_next_scene);
-        dock_row.add_child(&scene_card);
-
-        // --- Prominent PLAY Button ---
-        let play_button = build_play_button(cb.on_play);
-        dock_row.add_child(&play_button);
-
-        bottom_margin.add_child(&dock_row);
-        root.add_child(&bottom_margin);
         parent.add_child(&layer);
 
         Self {
             layer,
-            vehicle_index_label,
-            vehicle_name_label,
-            vehicle_tagline_label,
-            power_fill,
-            brakes_fill,
-            agility_fill,
-            scene_index_label,
-            scene_name_label,
-            scene_subtitle_label,
-            scene_swatch_sky,
-            scene_swatch_accent,
-            scene_swatch_horizon,
-            scene_gravity_label,
-            scene_grip_label,
+            vehicle_photo_stage,
+            scene_photo_stage,
         }
     }
 
@@ -166,344 +95,129 @@ impl HomeScreen {
         self.layer.set_visible(visible);
     }
 
-    pub fn refresh(&mut self, vehicle: VehicleProps, scene: SceneProps) {
-        let v_idx = VehicleId::ALL
-            .iter()
-            .position(|&id| id == vehicle.id)
-            .unwrap_or(0)
-            + 1;
-        self.vehicle_index_label
-            .set_text(&format!("{v_idx} / {}", VehicleId::ALL.len()));
-        self.vehicle_name_label.set_text(vehicle.name);
-        self.vehicle_tagline_label.set_text(vehicle.tagline);
+    pub fn refresh(&mut self, vehicle: VehicleConfig, scene: SceneConfig) {
+        clear_children(&mut self.vehicle_photo_stage);
+        build_vehicle_card_preview(
+            &mut self.vehicle_photo_stage,
+            vehicle,
+            Vector2::new(PHOTO_W, PHOTO_H),
+        );
 
-        self.power_fill.set_size(Vector2::new(
-            STAT_BAR_WIDTH * vehicle.stats.power.clamp(0.0, 1.0),
-            7.0,
-        ));
-        self.brakes_fill.set_size(Vector2::new(
-            STAT_BAR_WIDTH * vehicle.stats.brakes.clamp(0.0, 1.0),
-            7.0,
-        ));
-        self.agility_fill.set_size(Vector2::new(
-            STAT_BAR_WIDTH * vehicle.stats.agility.clamp(0.0, 1.0),
-            7.0,
-        ));
-
-        let s_idx = SceneId::ALL
-            .iter()
-            .position(|&id| id == scene.id)
-            .unwrap_or(0)
-            + 1;
-        self.scene_index_label
-            .set_text(&format!("{s_idx} / {}", SceneId::ALL.len()));
-        self.scene_name_label.set_text(scene.name);
-        self.scene_subtitle_label.set_text(scene.subtitle);
-        self.scene_swatch_sky.set_color(scene.sky_color);
-        self.scene_swatch_accent.set_color(scene.accent_color);
-        self.scene_swatch_horizon.set_color(scene.horizon_color);
-        self.scene_gravity_label
-            .set_text(&format!("GRAVITY  {}", scene.gravity_label));
-        self.scene_grip_label
-            .set_text(&format!("GRIP  {}", scene.grip_label));
+        clear_children(&mut self.scene_photo_stage);
+        (scene.drawing.build_card_preview)(
+            &mut self.scene_photo_stage,
+            Vector2::new(PHOTO_W, PHOTO_H),
+        );
     }
 }
 
-fn build_vehicle_card(
+/// Builds a sharp-cornered photograph box with a flush `<  CHANGE  >` bar beneath it.
+/// Left half clicks `on_prev`, right half clicks `on_next`. Zero extra text or stats.
+fn build_photo_selector_card(
+    card_name: &str,
+    prev_btn_name: &str,
+    next_btn_name: &str,
     on_prev: Callable,
     on_next: Callable,
-) -> (
-    Gd<PanelContainer>,
-    Gd<Label>,
-    Gd<Label>,
-    Gd<Label>,
-    Gd<ColorRect>,
-    Gd<ColorRect>,
-    Gd<ColorRect>,
-) {
-    let mut card = make_card_panel("VehicleCard", 310.0, 168.0);
-    let mut vbox = VBoxContainer::new_alloc();
-    vbox.add_theme_constant_override("separation", 8);
+) -> (Gd<VBoxContainer>, Gd<Node2D>) {
+    let mut column = VBoxContainer::new_alloc();
+    column.set_name(card_name);
+    column.add_theme_constant_override("separation", 4);
 
-    // Header row: category pill + counter.
-    let (header, index_label) = make_card_header("VEHICLE");
-    vbox.add_child(&header);
+    // Sharp-cornered white photograph frame (0px corner radius).
+    let mut frame = PanelContainer::new_alloc();
+    frame.set_name("PhotoFrame");
+    let frame_w = PHOTO_W + PHOTO_FRAME_PAD * 2.0;
+    let frame_h = PHOTO_H + PHOTO_FRAME_PAD * 2.0;
+    frame.set_custom_minimum_size(Vector2::new(frame_w, frame_h));
 
-    // Selector row: [<]   NAME / TAGLINE   [>]
-    let mut sel_row = HBoxContainer::new_alloc();
-    sel_row.set_alignment(AlignmentMode::CENTER);
-    sel_row.add_theme_constant_override("separation", 10);
+    let mut frame_style = StyleBoxFlat::new_gd();
+    frame_style.set_bg_color(Color::WHITE);
+    frame_style.set_border_color(Color::from_rgba(0.10, 0.10, 0.10, 1.0));
+    frame_style.set_border_width_all(2);
+    frame_style.set_corner_radius_all(0);
+    frame_style.set_content_margin_all(PHOTO_FRAME_PAD);
+    frame.add_theme_stylebox_override("panel", &frame_style.upcast::<StyleBox>());
 
-    let prev_btn = make_arrow_button("PrevVehicleBtn", "<", on_prev);
-    sel_row.add_child(&prev_btn);
+    // Clipped sharp-cornered inner photograph viewport.
+    let mut clip = Control::new_alloc();
+    clip.set_name("PhotoClip");
+    clip.set_clip_contents(true);
+    clip.set_custom_minimum_size(Vector2::new(PHOTO_W, PHOTO_H));
 
-    let mut center_col = VBoxContainer::new_alloc();
-    center_col.set_h_size_flags(SizeFlags::EXPAND_FILL);
-    center_col.add_theme_constant_override("separation", 1);
+    let mut stage = Node2D::new_alloc();
+    stage.set_name("PhotoStage");
+    clip.add_child(&stage);
+    frame.add_child(&clip);
+    column.add_child(&frame);
 
-    let mut name_lbl = Label::new_alloc();
-    name_lbl.set_name("VehicleNameLabel");
-    name_lbl.set_horizontal_alignment(HorizontalAlignment::CENTER);
-    name_lbl.add_theme_font_size_override("font_size", 24);
-    name_lbl.add_theme_color_override("font_color", Color::BLACK);
-    center_col.add_child(&name_lbl);
+    // Sharp-cornered split-clickable `<   CHANGE   >` bar directly beneath the photograph.
+    let mut bar_wrap = Control::new_alloc();
+    bar_wrap.set_name("ChangeBar");
+    bar_wrap.set_custom_minimum_size(Vector2::new(frame_w, CHANGE_BAR_H));
 
-    let mut tag_lbl = Label::new_alloc();
-    tag_lbl.set_horizontal_alignment(HorizontalAlignment::CENTER);
-    tag_lbl.add_theme_font_size_override("font_size", 11);
-    tag_lbl.add_theme_color_override("font_color", Color::from_rgba(0.25, 0.25, 0.25, 0.9));
-    center_col.add_child(&tag_lbl);
+    let mut halves = HBoxContainer::new_alloc();
+    halves.set_anchors_preset(LayoutPreset::FULL_RECT);
+    halves.add_theme_constant_override("separation", 0);
 
-    sel_row.add_child(&center_col);
+    let left_btn = make_change_half_button(prev_btn_name, "  <", HorizontalAlignment::LEFT, on_prev);
+    let right_btn =
+        make_change_half_button(next_btn_name, ">  ", HorizontalAlignment::RIGHT, on_next);
+    halves.add_child(&left_btn);
+    halves.add_child(&right_btn);
+    bar_wrap.add_child(&halves);
 
-    let next_btn = make_arrow_button("NextVehicleBtn", ">", on_next);
-    sel_row.add_child(&next_btn);
-    vbox.add_child(&sel_row);
+    // Centered "CHANGE" text layered non-interactively over the two clickable halves.
+    let mut change_lbl = Label::new_alloc();
+    change_lbl.set_name("ChangeLabel");
+    change_lbl.set_anchors_preset(LayoutPreset::FULL_RECT);
+    change_lbl.set_text("CHANGE");
+    change_lbl.set_horizontal_alignment(HorizontalAlignment::CENTER);
+    change_lbl.set_vertical_alignment(VerticalAlignment::CENTER);
+    change_lbl.set_mouse_filter(MouseFilter::IGNORE);
+    change_lbl.add_theme_font_size_override("font_size", 13);
+    change_lbl.add_theme_color_override("font_color", Color::BLACK);
+    bar_wrap.add_child(&change_lbl);
 
-    // Compact property stat bars (Power, Brakes, Agility).
-    let mut stats_box = VBoxContainer::new_alloc();
-    stats_box.add_theme_constant_override("separation", 4);
+    // Outer sharp border around the entire CHANGE bar so it reads as one crisp button.
+    let mut border_overlay = PanelContainer::new_alloc();
+    border_overlay.set_anchors_preset(LayoutPreset::FULL_RECT);
+    border_overlay.set_mouse_filter(MouseFilter::IGNORE);
+    let mut border_style = StyleBoxFlat::new_gd();
+    border_style.set_bg_color(Color::from_rgba(0.0, 0.0, 0.0, 0.0));
+    border_style.set_border_color(Color::from_rgba(0.10, 0.10, 0.10, 1.0));
+    border_style.set_border_width_all(2);
+    border_style.set_corner_radius_all(0);
+    border_overlay.add_theme_stylebox_override("panel", &border_style.upcast::<StyleBox>());
+    bar_wrap.add_child(&border_overlay);
 
-    let (row_pwr, power_fill) = make_stat_row("POWER");
-    let (row_brk, brakes_fill) = make_stat_row("BRAKE");
-    let (row_agl, agility_fill) = make_stat_row("FLIP");
-    stats_box.add_child(&row_pwr);
-    stats_box.add_child(&row_brk);
-    stats_box.add_child(&row_agl);
-    vbox.add_child(&stats_box);
+    column.add_child(&bar_wrap);
 
-    card.add_child(&vbox);
-
-    (
-        card,
-        index_label,
-        name_lbl,
-        tag_lbl,
-        power_fill,
-        brakes_fill,
-        agility_fill,
-    )
+    (column, stage)
 }
 
-fn build_scene_card(
-    on_prev: Callable,
-    on_next: Callable,
-) -> (
-    Gd<PanelContainer>,
-    Gd<Label>,
-    Gd<Label>,
-    Gd<Label>,
-    Gd<ColorRect>,
-    Gd<ColorRect>,
-    Gd<ColorRect>,
-    Gd<Label>,
-    Gd<Label>,
-) {
-    let mut card = make_card_panel("SceneCard", 310.0, 168.0);
-    let mut vbox = VBoxContainer::new_alloc();
-    vbox.add_theme_constant_override("separation", 8);
-
-    // Header row: category pill + counter.
-    let (header, index_label) = make_card_header("SCENE");
-    vbox.add_child(&header);
-
-    // Selector row: [<]   NAME / SUBTITLE   [>]
-    let mut sel_row = HBoxContainer::new_alloc();
-    sel_row.set_alignment(AlignmentMode::CENTER);
-    sel_row.add_theme_constant_override("separation", 10);
-
-    let prev_btn = make_arrow_button("PrevSceneBtn", "<", on_prev);
-    sel_row.add_child(&prev_btn);
-
-    let mut center_col = VBoxContainer::new_alloc();
-    center_col.set_h_size_flags(SizeFlags::EXPAND_FILL);
-    center_col.add_theme_constant_override("separation", 1);
-
-    let mut name_lbl = Label::new_alloc();
-    name_lbl.set_name("SceneNameLabel");
-    name_lbl.set_horizontal_alignment(HorizontalAlignment::CENTER);
-    name_lbl.add_theme_font_size_override("font_size", 22);
-    name_lbl.add_theme_color_override("font_color", Color::BLACK);
-    center_col.add_child(&name_lbl);
-
-    let mut sub_lbl = Label::new_alloc();
-    sub_lbl.set_horizontal_alignment(HorizontalAlignment::CENTER);
-    sub_lbl.add_theme_font_size_override("font_size", 11);
-    sub_lbl.add_theme_color_override("font_color", Color::from_rgba(0.25, 0.25, 0.25, 0.9));
-    center_col.add_child(&sub_lbl);
-
-    sel_row.add_child(&center_col);
-
-    let next_btn = make_arrow_button("NextSceneBtn", ">", on_next);
-    sel_row.add_child(&next_btn);
-    vbox.add_child(&sel_row);
-
-    // Scene atmosphere swatch strip (sky + horizon + black ridge accent).
-    let mut swatch_row = HBoxContainer::new_alloc();
-    swatch_row.add_theme_constant_override("separation", 0);
-    swatch_row.set_custom_minimum_size(Vector2::new(0.0, 14.0));
-
-    let mut sky_swatch = ColorRect::new_alloc();
-    sky_swatch.set_h_size_flags(SizeFlags::EXPAND_FILL);
-    sky_swatch.set_custom_minimum_size(Vector2::new(50.0, 14.0));
-    swatch_row.add_child(&sky_swatch);
-
-    let mut accent_swatch = ColorRect::new_alloc();
-    accent_swatch.set_custom_minimum_size(Vector2::new(34.0, 14.0));
-    swatch_row.add_child(&accent_swatch);
-
-    let mut horizon_swatch = ColorRect::new_alloc();
-    horizon_swatch.set_h_size_flags(SizeFlags::EXPAND_FILL);
-    horizon_swatch.set_custom_minimum_size(Vector2::new(50.0, 14.0));
-    swatch_row.add_child(&horizon_swatch);
-
-    let mut hill_swatch = ColorRect::new_alloc();
-    hill_swatch.set_custom_minimum_size(Vector2::new(72.0, 14.0));
-    hill_swatch.set_color(Color::BLACK);
-    swatch_row.add_child(&hill_swatch);
-
-    vbox.add_child(&swatch_row);
-
-    // Scene physics badges: Gravity + Grip.
-    let mut prop_row = HBoxContainer::new_alloc();
-    prop_row.set_alignment(AlignmentMode::CENTER);
-    prop_row.add_theme_constant_override("separation", 18);
-
-    let mut grav_lbl = Label::new_alloc();
-    grav_lbl.add_theme_font_size_override("font_size", 12);
-    grav_lbl.add_theme_color_override("font_color", Color::BLACK);
-    prop_row.add_child(&grav_lbl);
-
-    let mut grip_lbl = Label::new_alloc();
-    grip_lbl.add_theme_font_size_override("font_size", 12);
-    grip_lbl.add_theme_color_override("font_color", Color::from_rgba(0.2, 0.2, 0.2, 0.95));
-    prop_row.add_child(&grip_lbl);
-
-    vbox.add_child(&prop_row);
-    card.add_child(&vbox);
-
-    (
-        card,
-        index_label,
-        name_lbl,
-        sub_lbl,
-        sky_swatch,
-        accent_swatch,
-        horizon_swatch,
-        grav_lbl,
-        grip_lbl,
-    )
-}
-
-fn build_play_button(on_play: Callable) -> Gd<Button> {
-    let mut btn = Button::new_alloc();
-    btn.set_name("PlayButton");
-    btn.set_text("PLAY  >");
-    btn.set_custom_minimum_size(Vector2::new(190.0, 168.0));
-    btn.set_focus_mode(FocusMode::NONE);
-    btn.add_theme_font_size_override("font_size", 30);
-    btn.add_theme_color_override("font_color", Color::WHITE);
-    btn.add_theme_color_override("font_hover_color", Color::WHITE);
-    btn.add_theme_color_override("font_pressed_color", Color::from_rgba(0.9, 0.9, 0.9, 1.0));
-
-    let normal = make_flat_style(
-        Color::from_rgba(0.07, 0.07, 0.07, 0.98),
-        Color::WHITE,
-        2,
-        16,
-        12,
-        10.0,
-    );
-    let hover = make_flat_style(
-        Color::from_rgba(0.18, 0.18, 0.18, 1.0),
-        Color::WHITE,
-        3,
-        16,
-        14,
-        10.0,
-    );
-    let pressed = make_flat_style(
-        Color::BLACK,
-        Color::from_rgba(0.85, 0.85, 0.85, 1.0),
-        2,
-        16,
-        4,
-        10.0,
-    );
-
-    btn.add_theme_stylebox_override("normal", &normal.upcast::<StyleBox>());
-    btn.add_theme_stylebox_override("hover", &hover.upcast::<StyleBox>());
-    btn.add_theme_stylebox_override("pressed", &pressed.upcast::<StyleBox>());
-
-    btn.connect("pressed", &on_play);
-    btn
-}
-
-fn make_card_panel(name: &str, min_w: f32, min_h: f32) -> Gd<PanelContainer> {
-    let mut card = PanelContainer::new_alloc();
-    card.set_name(name);
-    card.set_custom_minimum_size(Vector2::new(min_w, min_h));
-
-    let style = make_flat_style(
-        Color::from_rgba(0.98, 0.97, 0.95, 0.95),
-        Color::BLACK,
-        2,
-        16,
-        12,
-        14.0,
-    );
-    card.add_theme_stylebox_override("panel", &style.upcast::<StyleBox>());
-    card
-}
-
-fn make_card_header(category: &str) -> (Gd<HBoxContainer>, Gd<Label>) {
-    let mut row = HBoxContainer::new_alloc();
-    row.add_theme_constant_override("separation", 8);
-
-    let mut cat = Label::new_alloc();
-    cat.set_text(category);
-    cat.set_h_size_flags(SizeFlags::EXPAND_FILL);
-    cat.add_theme_font_size_override("font_size", 11);
-    cat.add_theme_color_override("font_color", Color::from_rgba(0.32, 0.32, 0.32, 1.0));
-    row.add_child(&cat);
-
-    let mut idx = Label::new_alloc();
-    idx.set_horizontal_alignment(HorizontalAlignment::RIGHT);
-    idx.add_theme_font_size_override("font_size", 11);
-    idx.add_theme_color_override("font_color", Color::from_rgba(0.32, 0.32, 0.32, 1.0));
-    row.add_child(&idx);
-
-    (row, idx)
-}
-
-fn make_arrow_button(name: &str, text: &str, on_press: Callable) -> Gd<Button> {
+fn make_change_half_button(
+    name: &str,
+    arrow_text: &str,
+    align: HorizontalAlignment,
+    on_press: Callable,
+) -> Gd<Button> {
     let mut btn = Button::new_alloc();
     btn.set_name(name);
-    btn.set_text(text);
-    btn.set_custom_minimum_size(Vector2::new(36.0, 42.0));
+    btn.set_text(arrow_text);
+    btn.set_text_alignment(align);
+    btn.set_h_size_flags(SizeFlags::EXPAND_FILL);
+    btn.set_v_size_flags(SizeFlags::EXPAND_FILL);
     btn.set_focus_mode(FocusMode::NONE);
-    btn.add_theme_font_size_override("font_size", 20);
-    btn.add_theme_color_override("font_color", Color::WHITE);
-    btn.add_theme_color_override("font_hover_color", Color::WHITE);
+    btn.add_theme_font_size_override("font_size", 16);
+    btn.add_theme_color_override("font_color", Color::BLACK);
+    btn.add_theme_color_override("font_hover_color", Color::BLACK);
     btn.add_theme_color_override("font_pressed_color", Color::WHITE);
 
-    let normal = make_flat_style(Color::BLACK, Color::BLACK, 0, 10, 0, 4.0);
-    let hover = make_flat_style(
-        Color::from_rgba(0.22, 0.22, 0.22, 1.0),
-        Color::BLACK,
-        0,
-        10,
-        0,
-        4.0,
-    );
-    let pressed = make_flat_style(
-        Color::from_rgba(0.35, 0.35, 0.35, 1.0),
-        Color::BLACK,
-        0,
-        10,
-        0,
-        4.0,
-    );
+    let normal = make_sharp_style(Color::WHITE, 0, Color::BLACK, 2.0);
+    let hover = make_sharp_style(Color::from_rgba(0.88, 0.87, 0.84, 1.0), 0, Color::BLACK, 2.0);
+    let pressed = make_sharp_style(Color::BLACK, 0, Color::BLACK, 2.0);
+
     btn.add_theme_stylebox_override("normal", &normal.upcast::<StyleBox>());
     btn.add_theme_stylebox_override("hover", &hover.upcast::<StyleBox>());
     btn.add_theme_stylebox_override("pressed", &pressed.upcast::<StyleBox>());
@@ -512,57 +226,106 @@ fn make_arrow_button(name: &str, text: &str, on_press: Callable) -> Gd<Button> {
     btn
 }
 
-fn make_stat_row(label: &str) -> (Gd<HBoxContainer>, Gd<ColorRect>) {
-    let mut row = HBoxContainer::new_alloc();
-    row.set_alignment(AlignmentMode::BEGIN);
-    row.add_theme_constant_override("separation", 10);
+/// Builds a crisp, tactile in-game PLAY button anchored at the bottom-right edge.
+fn build_in_game_play_button(on_play: Callable) -> Gd<Control> {
+    let mut wrap = Control::new_alloc();
+    wrap.set_name("PlayButtonAnchor");
+    wrap.set_anchors_preset(LayoutPreset::BOTTOM_RIGHT);
+    wrap.set_offset(Side::LEFT, -(PLAY_BTN_W + 28.0));
+    wrap.set_offset(Side::RIGHT, -28.0);
+    wrap.set_offset(Side::TOP, -(PLAY_BTN_H + 24.0));
+    wrap.set_offset(Side::BOTTOM, -24.0);
+
+    let mut btn = Button::new_alloc();
+    btn.set_name("PlayButton");
+    btn.set_anchors_preset(LayoutPreset::FULL_RECT);
+    btn.set_focus_mode(FocusMode::NONE);
+    btn.set_text("");
+
+    let mut normal = StyleBoxFlat::new_gd();
+    normal.set_bg_color(Color::WHITE);
+    normal.set_border_color(Color::from_rgba(0.68, 0.67, 0.64, 1.0));
+    normal.set_border_width(Side::LEFT, 2);
+    normal.set_border_width(Side::TOP, 2);
+    normal.set_border_width(Side::RIGHT, 2);
+    normal.set_border_width(Side::BOTTOM, 6);
+    normal.set_corner_radius_all(6);
+
+    let mut hover = StyleBoxFlat::new_gd();
+    hover.set_bg_color(Color::from_rgba(0.92, 0.91, 0.88, 1.0));
+    hover.set_border_color(Color::from_rgba(0.55, 0.54, 0.50, 1.0));
+    hover.set_border_width(Side::LEFT, 2);
+    hover.set_border_width(Side::TOP, 2);
+    hover.set_border_width(Side::RIGHT, 2);
+    hover.set_border_width(Side::BOTTOM, 6);
+    hover.set_corner_radius_all(6);
+
+    let mut pressed = StyleBoxFlat::new_gd();
+    pressed.set_bg_color(Color::from_rgba(0.82, 0.81, 0.78, 1.0));
+    pressed.set_border_color(Color::from_rgba(0.45, 0.44, 0.41, 1.0));
+    pressed.set_border_width(Side::LEFT, 2);
+    pressed.set_border_width(Side::TOP, 4);
+    pressed.set_border_width(Side::RIGHT, 2);
+    pressed.set_border_width(Side::BOTTOM, 2);
+    pressed.set_corner_radius_all(6);
+
+    btn.add_theme_stylebox_override("normal", &normal.upcast::<StyleBox>());
+    btn.add_theme_stylebox_override("hover", &hover.upcast::<StyleBox>());
+    btn.add_theme_stylebox_override("pressed", &pressed.upcast::<StyleBox>());
+    btn.connect("pressed", &on_play);
+
+    // Drawn vector play triangle + crisp PLAY text centered inside the button.
+    let mut inner = HBoxContainer::new_alloc();
+    inner.set_anchors_preset(LayoutPreset::FULL_RECT);
+    inner.set_alignment(AlignmentMode::CENTER);
+    inner.add_theme_constant_override("separation", 12);
+    inner.set_mouse_filter(MouseFilter::IGNORE);
+
+    let mut icon_slot = Control::new_alloc();
+    icon_slot.set_custom_minimum_size(Vector2::new(20.0, 22.0));
+    icon_slot.set_v_size_flags(SizeFlags::SHRINK_CENTER);
+    icon_slot.set_mouse_filter(MouseFilter::IGNORE);
+
+    let mut tri = Polygon2D::new_alloc();
+    tri.set_color(Color::BLACK);
+    tri.set_polygon(&PackedVector2Array::from(&[
+        Vector2::new(2.0, 2.0),
+        Vector2::new(19.0, 11.0),
+        Vector2::new(2.0, 20.0),
+    ]));
+    icon_slot.add_child(&tri);
+    inner.add_child(&icon_slot);
 
     let mut lbl = Label::new_alloc();
-    lbl.set_text(label);
-    lbl.set_custom_minimum_size(Vector2::new(50.0, 12.0));
-    lbl.add_theme_font_size_override("font_size", 10);
-    lbl.add_theme_color_override("font_color", Color::from_rgba(0.22, 0.22, 0.22, 1.0));
-    row.add_child(&lbl);
+    lbl.set_text("PLAY");
+    lbl.set_v_size_flags(SizeFlags::SHRINK_CENTER);
+    lbl.set_vertical_alignment(VerticalAlignment::CENTER);
+    lbl.set_mouse_filter(MouseFilter::IGNORE);
+    lbl.add_theme_font_size_override("font_size", 26);
+    lbl.add_theme_color_override("font_color", Color::BLACK);
+    inner.add_child(&lbl);
 
-    // Track bar with dark fill inside.
-    let mut track = Control::new_alloc();
-    track.set_custom_minimum_size(Vector2::new(STAT_BAR_WIDTH, 9.0));
-
-    let mut bg = ColorRect::new_alloc();
-    bg.set_position(Vector2::new(0.0, 1.0));
-    bg.set_size(Vector2::new(STAT_BAR_WIDTH, 7.0));
-    bg.set_color(Color::from_rgba(0.0, 0.0, 0.0, 0.14));
-    track.add_child(&bg);
-
-    let mut fill = ColorRect::new_alloc();
-    fill.set_position(Vector2::new(0.0, 1.0));
-    fill.set_size(Vector2::new(STAT_BAR_WIDTH * 0.5, 7.0));
-    fill.set_custom_minimum_size(Vector2::new(STAT_BAR_WIDTH * 0.5, 7.0));
-    fill.set_color(Color::BLACK);
-    track.add_child(&fill);
-
-    row.add_child(&track);
-    (row, fill)
+    btn.add_child(&inner);
+    wrap.add_child(&btn);
+    wrap
 }
 
-fn make_flat_style(
-    bg: Color,
-    border: Color,
-    border_width: i32,
-    radius: i32,
-    shadow_size: i32,
-    padding: f32,
-) -> Gd<StyleBoxFlat> {
+fn make_sharp_style(bg: Color, border_w: i32, border_col: Color, pad: f32) -> Gd<StyleBoxFlat> {
     let mut sb = StyleBoxFlat::new_gd();
     sb.set_bg_color(bg);
-    sb.set_border_color(border);
-    sb.set_border_width_all(border_width);
-    sb.set_corner_radius_all(radius);
-    sb.set_content_margin_all(padding);
-    if shadow_size > 0 {
-        sb.set_shadow_color(Color::from_rgba(0.0, 0.0, 0.0, 0.22));
-        sb.set_shadow_size(shadow_size);
-        sb.set_shadow_offset(Vector2::new(0.0, 5.0));
-    }
+    sb.set_border_color(border_col);
+    sb.set_border_width_all(border_w);
+    sb.set_corner_radius_all(0);
+    sb.set_content_margin_all(pad);
     sb
+}
+
+fn clear_children(node: &mut Gd<Node2D>) {
+    let count = node.get_child_count();
+    for i in (0..count).rev() {
+        if let Some(mut child) = node.get_child(i) {
+            node.remove_child(&child);
+            child.queue_free();
+        }
+    }
 }
