@@ -1,10 +1,12 @@
-mod car;
-mod game;
-mod terrain;
+mod app;
+mod logic;
+mod scenes;
+mod screens;
+mod vehicles;
 
 use godot::prelude::*;
 
-pub use game::HillClimbGame;
+pub use app::TekdiGame;
 
 struct TekdiExtension;
 
