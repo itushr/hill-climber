@@ -170,11 +170,6 @@ impl HillCar {
         self.chassis.get_linear_velocity()
     }
 
-    pub fn speed_kmh(&self) -> f32 {
-        // 50 px ≈ 1 meter -> px/s * (3.6 / 50.0) = km/h
-        self.chassis.get_linear_velocity().x.abs() * (3.6 / 50.0)
-    }
-
     pub fn is_airborne(&self) -> bool {
         self.rear_wheel.get_contact_count() == 0 && self.front_wheel.get_contact_count() == 0
     }
