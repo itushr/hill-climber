@@ -1,31 +1,27 @@
-use std::f32::consts::TAU;
-
 use godot::classes::{CanvasLayer, ColorRect, Node2D, Polygon2D, control::LayoutPreset};
 use godot::prelude::*;
 
-use super::{SceneId, SceneProps};
+use super::{SceneConfig, SceneDrawing, SceneId, ScenePhysics, disc_points};
 
-pub fn props() -> SceneProps {
-    SceneProps {
+/// Mars overrides only the physics & drawing properties that differ from `scenes/mod.rs` defaults.
+pub fn config() -> SceneConfig {
+    SceneConfig {
         id: SceneId::Mars,
-        name: "MARS",
-        subtitle: "Low-Gravity Red Craters",
-        gravity_scale: 0.38,
-        gravity_label: "0.38g",
-        terrain_friction: 0.78,
-        terrain_bounce: 0.04,
-        grip_label: "DUSTY",
-        fuel_interval_px: 8400.0,
-        sky_color: Color::from_rgba(0.84, 0.56, 0.42, 1.0),
-        horizon_color: Color::from_rgba(0.74, 0.43, 0.31, 1.0),
-        accent_color: Color::from_rgba(0.95, 0.78, 0.64, 0.9),
-        hill_color: Color::BLACK,
-        sample_height,
-        build_backdrop,
+        physics: ScenePhysics {
+            gravity_scale: 0.38,
+            terrain_friction: 0.78,
+            terrain_bounce: 0.04,
+            fuel_interval_px: 8400.0,
+            sample_height,
+        },
+        drawing: SceneDrawing {
+            build_backdrop,
+            build_card_preview,
+            ..SceneDrawing::default()
+        },
     }
 }
 
-/// Procedural Martian cratered ridges tuned for dramatic low-gravity arcs and flips.
 pub fn sample_height(x: f32) -> f32 {
     const BASE_Y: f32 = 340.0;
 
@@ -43,7 +39,6 @@ pub fn sample_height(x: f32) -> f32 {
     let smooth_intro = intro * intro * (3.0 - 2.0 * intro);
     let difficulty = 1.0 + (d / 14000.0).min(1.35);
 
-    // Broad canyon swells combined with crater bowl dips and sharp launch lips.
     let basin = (d * 0.00145).sin() * 135.0 + (d * 0.00068).cos() * 90.0;
     let crater_lip = ((d * 0.0038).sin().abs() - 0.5) * 92.0;
     let rocky_ridge = (d * 0.0085 + 0.4).cos() * 26.0;
@@ -53,13 +48,11 @@ pub fn sample_height(x: f32) -> f32 {
 }
 
 pub fn build_backdrop(layer: &mut CanvasLayer) {
-    // Dusty Martian sky base.
     let mut sky = ColorRect::new_alloc();
     sky.set_anchors_preset(LayoutPreset::FULL_RECT);
     sky.set_color(Color::from_rgba(0.84, 0.56, 0.42, 1.0));
     layer.add_child(&sky);
 
-    // Smooth layered atmospheric twilight gradient near the top of the Martian sky.
     for (height, alpha) in [
         (320.0, 0.08),
         (240.0, 0.10),
@@ -75,7 +68,6 @@ pub fn build_backdrop(layer: &mut CanvasLayer) {
         layer.add_child(&band);
     }
 
-    // Soft dusty terracotta horizon haze layers.
     for (top_offset, height, alpha) in [(-280.0, 300.0, 0.14), (-190.0, 210.0, 0.18)] {
         let mut haze = ColorRect::new_alloc();
         haze.set_anchors_preset(LayoutPreset::BOTTOM_WIDE);
@@ -88,7 +80,6 @@ pub fn build_backdrop(layer: &mut CanvasLayer) {
     let mut decor = Node2D::new_alloc();
     decor.set_name("MarsBackdrop");
 
-    // Faint high-altitude stars.
     for (sx, sy, sr) in [
         (130.0, 62.0, 2.2),
         (285.0, 94.0, 1.8),
@@ -104,7 +95,6 @@ pub fn build_backdrop(layer: &mut CanvasLayer) {
         decor.add_child(&star);
     }
 
-    // Phobos (larger near moon) with subtle crater marks.
     let mut phobos = Polygon2D::new_alloc();
     phobos.set_color(Color::from_rgba(0.93, 0.80, 0.70, 0.85));
     phobos.set_polygon(&disc_points(Vector2::new(880.0, 132.0), 40.0, 24));
@@ -117,13 +107,11 @@ pub fn build_backdrop(layer: &mut CanvasLayer) {
         decor.add_child(&crater);
     }
 
-    // Deimos (smaller distant moon).
     let mut deimos = Polygon2D::new_alloc();
     deimos.set_color(Color::from_rgba(0.96, 0.86, 0.78, 0.78));
     deimos.set_polygon(&disc_points(Vector2::new(985.0, 96.0), 14.0, 16));
     decor.add_child(&deimos);
 
-    // Distant Martian mesa silhouette.
     let mut mesas = Polygon2D::new_alloc();
     mesas.set_color(Color::from_rgba(0.50, 0.25, 0.19, 0.45));
     mesas.set_polygon(&PackedVector2Array::from(&[
@@ -149,11 +137,78 @@ pub fn build_backdrop(layer: &mut CanvasLayer) {
     layer.add_child(&decor);
 }
 
-fn disc_points(center: Vector2, radius: f32, segments: usize) -> PackedVector2Array {
-    let mut pts = Vec::with_capacity(segments);
-    for i in 0..segments {
-        let a = (i as f32) * (TAU / segments as f32);
-        pts.push(center + Vector2::new(a.cos(), a.sin()) * radius);
+/// Miniature photograph preview of the Mars stage for the home screen card.
+pub fn build_card_preview(parent: &mut Node2D, size: Vector2) {
+    let mut sky = Polygon2D::new_alloc();
+    sky.set_color(Color::from_rgba(0.84, 0.56, 0.42, 1.0));
+    sky.set_polygon(&PackedVector2Array::from(&[
+        Vector2::new(0.0, 0.0),
+        Vector2::new(size.x, 0.0),
+        Vector2::new(size.x, size.y),
+        Vector2::new(0.0, size.y),
+    ]));
+    parent.add_child(&sky);
+
+    let mut upper = Polygon2D::new_alloc();
+    upper.set_color(Color::from_rgba(0.56, 0.29, 0.23, 0.42));
+    upper.set_polygon(&PackedVector2Array::from(&[
+        Vector2::new(0.0, 0.0),
+        Vector2::new(size.x, 0.0),
+        Vector2::new(size.x, size.y * 0.45),
+        Vector2::new(0.0, size.y * 0.45),
+    ]));
+    parent.add_child(&upper);
+
+    for (fx, fy) in [(0.18, 0.16), (0.44, 0.12), (0.62, 0.20), (0.88, 0.14)] {
+        let mut star = Polygon2D::new_alloc();
+        star.set_color(Color::from_rgba(0.98, 0.92, 0.85, 0.7));
+        star.set_polygon(&disc_points(Vector2::new(size.x * fx, size.y * fy), 1.4, 6));
+        parent.add_child(&star);
     }
-    PackedVector2Array::from(pts.as_slice())
+
+    let phobos_center = Vector2::new(size.x * 0.72, size.y * 0.30);
+    let mut phobos = Polygon2D::new_alloc();
+    phobos.set_color(Color::from_rgba(0.93, 0.80, 0.70, 0.92));
+    phobos.set_polygon(&disc_points(phobos_center, 14.0, 20));
+    parent.add_child(&phobos);
+
+    let mut crater = Polygon2D::new_alloc();
+    crater.set_color(Color::from_rgba(0.76, 0.58, 0.48, 0.7));
+    crater.set_polygon(&disc_points(phobos_center + Vector2::new(-4.0, -2.5), 3.4, 10));
+    parent.add_child(&crater);
+
+    let mut deimos = Polygon2D::new_alloc();
+    deimos.set_color(Color::from_rgba(0.96, 0.86, 0.78, 0.85));
+    deimos.set_polygon(&disc_points(Vector2::new(size.x * 0.86, size.y * 0.20), 5.0, 12));
+    parent.add_child(&deimos);
+
+    let mut mesa = Polygon2D::new_alloc();
+    mesa.set_color(Color::from_rgba(0.52, 0.26, 0.20, 0.65));
+    mesa.set_polygon(&PackedVector2Array::from(&[
+        Vector2::new(0.0, size.y),
+        Vector2::new(0.0, size.y * 0.64),
+        Vector2::new(size.x * 0.16, size.y * 0.64),
+        Vector2::new(size.x * 0.24, size.y * 0.50),
+        Vector2::new(size.x * 0.46, size.y * 0.50),
+        Vector2::new(size.x * 0.55, size.y * 0.63),
+        Vector2::new(size.x * 0.72, size.y * 0.63),
+        Vector2::new(size.x * 0.80, size.y * 0.52),
+        Vector2::new(size.x, size.y * 0.52),
+        Vector2::new(size.x, size.y),
+    ]));
+    parent.add_child(&mesa);
+
+    let mut crater_ridge = Polygon2D::new_alloc();
+    crater_ridge.set_color(Color::BLACK);
+    crater_ridge.set_polygon(&PackedVector2Array::from(&[
+        Vector2::new(0.0, size.y),
+        Vector2::new(0.0, size.y * 0.72),
+        Vector2::new(size.x * 0.18, size.y * 0.62),
+        Vector2::new(size.x * 0.38, size.y * 0.78),
+        Vector2::new(size.x * 0.62, size.y * 0.78),
+        Vector2::new(size.x * 0.82, size.y * 0.60),
+        Vector2::new(size.x, size.y * 0.69),
+        Vector2::new(size.x, size.y),
+    ]));
+    parent.add_child(&crater_ridge);
 }

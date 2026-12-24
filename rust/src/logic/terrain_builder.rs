@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use godot::classes::{CollisionPolygon2D, Node2D, PhysicsMaterial, Polygon2D, StaticBody2D};
 use godot::prelude::*;
 
-use crate::scenes::SceneProps;
+use crate::scenes::SceneConfig;
 
 pub const CHUNK_WIDTH: f32 = 1400.0;
 const POINT_STEP: f32 = 28.0;
@@ -11,24 +11,24 @@ const CHUNK_BOTTOM_DEPTH: f32 = 1600.0;
 const KEEP_AHEAD_CHUNKS: i32 = 3;
 const KEEP_BEHIND_CHUNKS: i32 = 2;
 
-/// Streams procedural terrain chunks using the active scene's heightmap and physics material.
+/// Streams procedural terrain chunks using the active scene's physics and drawing configs.
 pub struct TerrainBuilder {
     root: Gd<Node2D>,
     material: Gd<PhysicsMaterial>,
-    scene: SceneProps,
+    scene: SceneConfig,
     chunks: BTreeMap<i32, Gd<StaticBody2D>>,
 }
 
 impl TerrainBuilder {
-    pub fn new(parent: &mut Node2D, scene: SceneProps) -> Self {
+    pub fn new(parent: &mut Node2D, scene: SceneConfig) -> Self {
         let mut root = Node2D::new_alloc();
-        root.set_name("TerrainRoot");
+        root.set_name(&format!("Terrain_{:?}", scene.id));
         root.set_z_index(1);
         parent.add_child(&root);
 
         let mut material = PhysicsMaterial::new_gd();
-        material.set_friction(scene.terrain_friction);
-        material.set_bounce(scene.terrain_bounce);
+        material.set_friction(scene.physics.terrain_friction);
+        material.set_bounce(scene.physics.terrain_bounce);
 
         let mut terrain = Self {
             root,
@@ -40,10 +40,10 @@ impl TerrainBuilder {
         terrain
     }
 
-    pub fn set_scene(&mut self, scene: SceneProps) {
+    pub fn set_scene(&mut self, scene: SceneConfig) {
         self.scene = scene;
-        self.material.set_friction(scene.terrain_friction);
-        self.material.set_bounce(scene.terrain_bounce);
+        self.material.set_friction(scene.physics.terrain_friction);
+        self.material.set_bounce(scene.physics.terrain_bounce);
         self.reset();
     }
 
@@ -93,7 +93,7 @@ impl TerrainBuilder {
 
         for i in 0..=steps {
             let x = start_x + (i as f32) * POINT_STEP;
-            let y = (self.scene.sample_height)(x);
+            let y = (self.scene.physics.sample_height)(x);
             if y > max_y {
                 max_y = y;
             }
@@ -108,7 +108,6 @@ impl TerrainBuilder {
 
         let mut body = StaticBody2D::new_alloc();
         body.set_name(&format!("TerrainChunk_{chunk_index}"));
-        // Layer 1 = terrain
         body.set_collision_layer(1);
         body.set_collision_mask(0);
         body.set_physics_material_override(&self.material);
@@ -118,7 +117,7 @@ impl TerrainBuilder {
         body.add_child(&collider);
 
         let mut visual = Polygon2D::new_alloc();
-        visual.set_color(self.scene.hill_color);
+        visual.set_color(self.scene.drawing.hill_color);
         visual.set_polygon(&packed);
         body.add_child(&visual);
 

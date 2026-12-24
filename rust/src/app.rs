@@ -38,8 +38,8 @@ pub struct TekdiGame {
 #[godot_api]
 impl INode2D for TekdiGame {
     fn init(base: Base<Node2D>) -> Self {
-        let default_scene = SceneId::Countryside.props();
-        let default_vehicle = VehicleId::Buggy.props();
+        let default_scene = SceneId::Countryside.config();
+        let default_vehicle = VehicleId::Buggy.config();
         Self {
             base,
             screen: AppScreen::Home,
@@ -50,10 +50,10 @@ impl INode2D for TekdiGame {
             vehicle: None,
             camera: None,
             fuel: FuelSystem::new(
-                default_vehicle.fuel_capacity,
-                default_vehicle.fuel_drain_idle,
-                default_vehicle.fuel_drain_throttle,
-                default_scene.fuel_interval_px,
+                default_vehicle.physics.fuel_capacity,
+                default_vehicle.physics.fuel_drain_idle,
+                default_vehicle.physics.fuel_drain_throttle,
+                default_scene.physics.fuel_interval_px,
             ),
             input: InputHandler::new(),
             home_screen: None,
@@ -67,8 +67,8 @@ impl INode2D for TekdiGame {
     fn ready(&mut self) {
         self.rebuild_backdrop();
 
-        let scene_props = self.selected_scene.props();
-        let vehicle_props = self.selected_vehicle.props();
+        let scene_cfg = self.selected_scene.config();
+        let vehicle_cfg = self.selected_vehicle.config();
 
         let callbacks = HomeScreenCallbacks {
             on_prev_vehicle: self.base().callable("prev_vehicle"),
@@ -85,11 +85,11 @@ impl INode2D for TekdiGame {
         self.hud = Some(hud);
 
         let mut home = HomeScreen::new(&mut root_node, callbacks);
-        home.refresh(vehicle_props, scene_props);
+        home.refresh(vehicle_cfg, scene_cfg);
         home.set_visible(true);
         self.home_screen = Some(home);
 
-        let terrain = TerrainBuilder::new(&mut root_node, scene_props);
+        let terrain = TerrainBuilder::new(&mut root_node, scene_cfg);
         self.terrain = Some(terrain);
 
         let camera = CameraController::new(&mut root_node);
@@ -177,13 +177,13 @@ impl TekdiGame {
     }
 
     #[func]
-    pub fn get_selected_vehicle_name(&self) -> GString {
-        GString::from(self.selected_vehicle.props().name)
+    pub fn get_selected_vehicle_id(&self) -> GString {
+        GString::from(&format!("{:?}", self.selected_vehicle))
     }
 
     #[func]
-    pub fn get_selected_scene_name(&self) -> GString {
-        GString::from(self.selected_scene.props().name)
+    pub fn get_selected_scene_id(&self) -> GString {
+        GString::from(&format!("{:?}", self.selected_scene))
     }
 
     #[func]
@@ -202,14 +202,17 @@ impl TekdiGame {
         let mut layer = CanvasLayer::new_alloc();
         layer.set_name("SceneBackdrop");
         layer.set_layer(-10);
-        (self.selected_scene.props().build_backdrop)(&mut layer);
+        (self.selected_scene.config().drawing.build_backdrop)(&mut layer);
         self.base_mut().add_child(&layer);
         self.backdrop_layer = Some(layer);
     }
 
     fn on_selection_changed(&mut self) {
         if let Some(home) = self.home_screen.as_mut() {
-            home.refresh(self.selected_vehicle.props(), self.selected_scene.props());
+            home.refresh(
+                self.selected_vehicle.config(),
+                self.selected_scene.config(),
+            );
         }
         match self.screen {
             AppScreen::Home => self.enter_home(),
@@ -218,39 +221,43 @@ impl TekdiGame {
     }
 
     fn spawn_selected_stage_and_vehicle(&mut self, with_fuel_pickups: bool) -> Vector2 {
-        let scene_props = self.selected_scene.props();
-        let vehicle_props = self.selected_vehicle.props();
+        let scene_cfg = self.selected_scene.config();
+        let vehicle_cfg = self.selected_vehicle.config();
 
         if let Some(old_vehicle) = self.vehicle.take() {
             old_vehicle.despawn();
         }
 
         if let Some(terrain) = self.terrain.as_mut() {
-            terrain.set_scene(scene_props);
+            terrain.set_scene(scene_cfg);
         }
 
         self.fuel.reset(
-            vehicle_props.fuel_capacity,
-            vehicle_props.fuel_drain_idle,
-            vehicle_props.fuel_drain_throttle,
-            scene_props.fuel_interval_px,
+            vehicle_cfg.physics.fuel_capacity,
+            vehicle_cfg.physics.fuel_drain_idle,
+            vehicle_cfg.physics.fuel_drain_throttle,
+            scene_cfg.physics.fuel_interval_px,
         );
 
-        let spawn_y = (scene_props.sample_height)(SPAWN_X) - vehicle_props.spawn_clearance_y;
+        let spawn_y =
+            (scene_cfg.physics.sample_height)(SPAWN_X) - vehicle_cfg.physics.spawn_clearance_y;
         let spawn_pos = Vector2::new(SPAWN_X, spawn_y);
 
         let mut root_node: Gd<Node2D> = self.to_gd().upcast();
         let vehicle = ActiveVehicle::spawn(
             &mut root_node,
             spawn_pos,
-            vehicle_props,
-            scene_props.gravity_scale,
+            vehicle_cfg,
+            scene_cfg.physics.gravity_scale,
         );
         self.vehicle = Some(vehicle);
 
         if with_fuel_pickups {
-            self.fuel
-                .update_pickups(&mut root_node, SPAWN_X, scene_props.sample_height);
+            self.fuel.update_pickups(
+                &mut root_node,
+                SPAWN_X,
+                scene_cfg.physics.sample_height,
+            );
         }
 
         spawn_pos
@@ -273,7 +280,10 @@ impl TekdiGame {
         }
 
         if let Some(home) = self.home_screen.as_mut() {
-            home.refresh(self.selected_vehicle.props(), self.selected_scene.props());
+            home.refresh(
+                self.selected_vehicle.config(),
+                self.selected_scene.config(),
+            );
             home.set_visible(true);
         }
     }
@@ -334,7 +344,7 @@ impl TekdiGame {
 
         let has_fuel = self.fuel.has_fuel();
         let events = match self.vehicle.as_mut() {
-            Some(v) => v.physics_step(drive_input, has_fuel),
+            Some(v) => v.physics_step(dt, drive_input, has_fuel),
             None => return,
         };
 
@@ -367,9 +377,10 @@ impl TekdiGame {
             terrain.update_around(pos.x);
         }
 
-        let sample_height = self.selected_scene.props().sample_height;
+        let sample_height = self.selected_scene.config().physics.sample_height;
         let mut root_node: Gd<Node2D> = self.to_gd().upcast();
-        self.fuel.update_pickups(&mut root_node, pos.x, sample_height);
+        self.fuel
+            .update_pickups(&mut root_node, pos.x, sample_height);
 
         if let Some(camera) = self.camera.as_mut() {
             camera.update_play(dt, pos, vel, airborne);

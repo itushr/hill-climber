@@ -1,7 +1,9 @@
 pub mod countryside;
 pub mod mars;
 
-use godot::classes::CanvasLayer;
+use std::f32::consts::TAU;
+
+use godot::classes::{CanvasLayer, Node2D};
 use godot::prelude::*;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -23,29 +25,69 @@ impl SceneId {
         Self::ALL[(idx + Self::ALL.len() - 1) % Self::ALL.len()]
     }
 
-    pub fn props(self) -> SceneProps {
+    pub fn config(self) -> SceneConfig {
         match self {
-            SceneId::Countryside => countryside::props(),
-            SceneId::Mars => mars::props(),
+            SceneId::Countryside => countryside::config(),
+            SceneId::Mars => mars::config(),
         }
     }
 }
 
+/// Complete scene definition split into physics behavior and visual drawing properties.
 #[derive(Clone, Copy)]
-pub struct SceneProps {
+pub struct SceneConfig {
     pub id: SceneId,
-    pub name: &'static str,
-    pub subtitle: &'static str,
+    pub physics: ScenePhysics,
+    pub drawing: SceneDrawing,
+}
+
+/// All physics properties for a stage.
+/// Individual scenes start from `ScenePhysics::default()` and override only what differs.
+#[derive(Clone, Copy)]
+pub struct ScenePhysics {
     pub gravity_scale: f32,
-    pub gravity_label: &'static str,
     pub terrain_friction: f32,
     pub terrain_bounce: f32,
-    pub grip_label: &'static str,
     pub fuel_interval_px: f32,
-    pub sky_color: Color,
-    pub horizon_color: Color,
-    pub accent_color: Color,
-    pub hill_color: Color,
     pub sample_height: fn(f32) -> f32,
+}
+
+impl Default for ScenePhysics {
+    fn default() -> Self {
+        Self {
+            gravity_scale: 1.0,
+            terrain_friction: 1.0,
+            terrain_bounce: 0.0,
+            fuel_interval_px: 7600.0,
+            sample_height: countryside::sample_height,
+        }
+    }
+}
+
+/// All drawing/visual properties for a stage.
+/// Individual scenes start from `SceneDrawing::default()` and override only what differs.
+#[derive(Clone, Copy)]
+pub struct SceneDrawing {
+    pub hill_color: Color,
     pub build_backdrop: fn(&mut CanvasLayer),
+    pub build_card_preview: fn(&mut Node2D, Vector2),
+}
+
+impl Default for SceneDrawing {
+    fn default() -> Self {
+        Self {
+            hill_color: Color::BLACK,
+            build_backdrop: countryside::build_backdrop,
+            build_card_preview: countryside::build_card_preview,
+        }
+    }
+}
+
+pub fn disc_points(center: Vector2, radius: f32, segments: usize) -> PackedVector2Array {
+    let mut pts = Vec::with_capacity(segments);
+    for i in 0..segments {
+        let a = (i as f32) * (TAU / segments as f32);
+        pts.push(center + Vector2::new(a.cos(), a.sin()) * radius);
+    }
+    PackedVector2Array::from(pts.as_slice())
 }
