@@ -207,6 +207,13 @@ impl ActiveVehicle {
         self.rear_wheel.get_contact_count() == 0 && self.front_wheel.get_contact_count() == 0
     }
 
+    pub fn wheel_speed_ratio(&self) -> f32 {
+        let avg_omega = 0.5
+            * (self.rear_wheel.get_angular_velocity().abs()
+                + self.front_wheel.get_angular_velocity().abs());
+        (avg_omega / self.physics.max_wheel_omega.max(1.0)).clamp(0.0, 1.0)
+    }
+
     pub fn apply_vertical_launch(&mut self, vy: f32) {
         let mut vel = self.chassis.get_linear_velocity();
         vel.y = vy;
@@ -326,29 +333,29 @@ impl ActiveVehicle {
         let head_vel =
             chassis_vel + Vector2::new(-chassis_omega * head_offset.y, chassis_omega * head_offset.x);
 
-        // Gentle upward/outward separation so the driver cleanly clears the cockpit/bike on impact.
-        let eject_boost = Vector2::new(chassis_vel.x.signum() * 35.0, -75.0);
+        // Minimal subtle separation impulse without upward bounce so the driver falls with weight.
+        let separation = Vector2::new(chassis_vel.x.signum() * 10.0, -14.0);
 
         let mut ragdoll_mat = PhysicsMaterial::new_gd();
-        ragdoll_mat.set_friction(0.76);
-        ragdoll_mat.set_bounce(0.16);
+        ragdoll_mat.set_friction(0.92);
+        ragdoll_mat.set_bounce(0.02);
 
         let mut ragdoll_root = Node2D::new_alloc();
         ragdoll_root.set_name("DetachedDriverRagdoll");
         ragdoll_root.set_z_index(3);
         self.root.add_child(&ragdoll_root);
 
-        // --- Free-falling Torso ---
+        // --- Free-falling Torso (realistic heavy human mass) ---
         let mut torso = RigidBody2D::new_alloc();
         torso.set_name("DriverTorso");
         torso.set_position(torso_world_pos);
         torso.set_rotation(rot);
-        torso.set_mass(2.4);
+        torso.set_mass(11.5);
         torso.set_gravity_scale(self.gravity_scale);
-        torso.set_linear_velocity(torso_vel + eject_boost);
-        torso.set_angular_velocity(chassis_omega * 0.8 + 1.8);
-        torso.set_angular_damp(0.5);
-        torso.set_linear_damp(0.08);
+        torso.set_linear_velocity(torso_vel + separation);
+        torso.set_angular_velocity(chassis_omega * 0.65);
+        torso.set_angular_damp(1.45);
+        torso.set_linear_damp(0.24);
         torso.set_physics_material_override(&ragdoll_mat);
         // Layer 16 = detached driver, Mask 1 = terrain only (never jams inside vehicle cage).
         torso.set_collision_layer(16);
@@ -366,17 +373,17 @@ impl ActiveVehicle {
         torso.add_child(&torso_vis);
         ragdoll_root.add_child(&torso);
 
-        // --- Free-falling Head ---
+        // --- Free-falling Head (heavy, damped, zero plastic-bottle bouncing) ---
         let mut head = RigidBody2D::new_alloc();
         head.set_name("DriverHead");
         head.set_position(head_world_pos);
         head.set_rotation(rot);
-        head.set_mass(0.95);
+        head.set_mass(4.0);
         head.set_gravity_scale(self.gravity_scale);
-        head.set_linear_velocity(head_vel + eject_boost * 1.15);
-        head.set_angular_velocity(chassis_omega * 0.9 - 2.4);
-        head.set_angular_damp(0.45);
-        head.set_linear_damp(0.08);
+        head.set_linear_velocity(head_vel + separation);
+        head.set_angular_velocity(chassis_omega * 0.65);
+        head.set_angular_damp(1.3);
+        head.set_linear_damp(0.24);
         head.set_physics_material_override(&ragdoll_mat);
         head.set_collision_layer(16);
         head.set_collision_mask(1);

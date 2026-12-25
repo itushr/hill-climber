@@ -77,6 +77,26 @@ pub fn build_chassis_visuals(parent: &mut Node2D, color: Color) {
         Vector2::new(-58.0, -18.0),
     ]));
     parent.add_child(&spoiler);
+
+    // Steering column extending from dashboard up to the driver's hands at (13.5, -15.5).
+    let mut steering_column = Line2D::new_alloc();
+    steering_column.set_default_color(color);
+    steering_column.set_width(3.4);
+    steering_column.set_points(&PackedVector2Array::from(&[
+        Vector2::new(24.0, -8.5),
+        Vector2::new(14.5, -15.5),
+    ]));
+    parent.add_child(&steering_column);
+
+    // Angled steering wheel rim directly gripped by the driver's hands.
+    let mut steering_wheel = Line2D::new_alloc();
+    steering_wheel.set_default_color(color);
+    steering_wheel.set_width(3.8);
+    steering_wheel.set_points(&PackedVector2Array::from(&[
+        Vector2::new(11.8, -19.5),
+        Vector2::new(16.2, -11.5),
+    ]));
+    parent.add_child(&steering_wheel);
 }
 
 /// Compact driver torso & arm proportioned cleanly inside the buggy roll cage.
@@ -97,8 +117,8 @@ pub fn build_driver_torso_visuals(parent: &mut Node2D, color: Color) {
     arm.set_width(3.8);
     arm.set_points(&PackedVector2Array::from(&[
         Vector2::new(2.0, -5.0),
-        Vector2::new(11.0, -3.0),
-        Vector2::new(17.5, -5.0),
+        Vector2::new(10.5, -3.5),
+        Vector2::new(17.8, -5.0),
     ]));
     parent.add_child(&arm);
 }
