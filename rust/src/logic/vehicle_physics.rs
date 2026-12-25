@@ -500,13 +500,12 @@ impl ActiveVehicle {
                 let bow_dip = bow_end.y - water.sample_height(bow_end.x);
                 let max_end_dip = stern_dip.max(bow_dip);
 
-                // Parallel (or nearly parallel, within ~41 deg of either the local wave OR horizontal)
-                // landings NEVER sink: they rebound buoyantly on the surface, leaving fair room for
-                // human error. Only genuinely crooked landings (> ~41 deg off both) whose end plunges
-                // deeply into water, or capsizes, flood & drown!
+                // Parallel (within 20 deg of either the local wave OR horizontal) landings rebound
+                // buoyantly on the surface. Landings > 20 deg off both whose end plunges deeply
+                // into water, or capsizes, flood & drown!
                 let capsized_in_water =
                     angle_cos < 0.35 && (stern_dip > -6.0 || bow_dip > -6.0 || mid_dip > -6.0);
-                let crooked_landing = align_err > 0.72;
+                let crooked_landing = align_err > 20.0_f32.to_radians();
                 let deep_crooked_dip = crooked_landing && max_end_dip > 22.0;
                 let severe_crooked_dip = crooked_landing && max_end_dip > 32.0;
 
@@ -757,8 +756,9 @@ impl ActiveVehicle {
             // Skill-based air balance (tuned for boat inertia ~22,500 kg*px^2):
             // - Pressing Brake (`A`/`Left`/`S`/`Down`) smoothly levels the bow down without
             //   violently overshooting into a nose-dive.
-            // - Auto nose-up flip ONLY begins once BOTH front & back ends have been in air for > 1.0s,
-            //   with rotation velocity directly proportional to the boat's speed!
+            // - Pressing Accelerator (`D`/`Right`/`W`/`Up`) while in air flips the boat immediately.
+            // - When coasting without accelerator, auto nose-up flip ONLY begins once BOTH front &
+            //   back ends have been in air for > 1.0s, with rotation velocity proportional to speed.
             let omega = self.chassis.get_angular_velocity();
             let speed = self.chassis.get_linear_velocity().length();
             let boat_angle = wrap_angle_delta(angle);
@@ -766,13 +766,21 @@ impl ActiveVehicle {
             if braking_air {
                 // Smooth responsive leveling; eases off once already pitched slightly nose-down
                 // so a slight human over-hold doesn't violently spear the bow straight downward.
-                let target_omega = if boat_angle > 0.25 { 0.85_f32 } else { 2.4_f32 };
+                let target_omega = if boat_angle > 0.20 { 0.85_f32 } else { 2.6_f32 };
                 let err = target_omega - omega;
                 if err > 0.0 {
-                    let torque = (err * 85_000.0).min(175_000.0);
+                    let torque = (err * 95_000.0).min(195_000.0);
                     self.chassis.apply_torque(torque);
                 } else {
                     self.chassis.apply_torque(err * 55_000.0);
+                }
+            } else if forward {
+                // Pressing accelerator while in air actively flips the boat!
+                let target_omega = -(speed * 0.0085).clamp(3.2, 5.2);
+                let err = target_omega - omega;
+                if err < 0.0 {
+                    let torque = (err * 95_000.0).max(-230_000.0);
+                    self.chassis.apply_torque(torque);
                 }
             } else if both_ends_air_time > 1.0 {
                 // Rotation velocity directly proportional to boat velocity (`speed * 0.0055`).
