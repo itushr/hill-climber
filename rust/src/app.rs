@@ -134,7 +134,11 @@ impl INode2D for TekdiGame {
         self.hud = Some(hud);
 
         let mut home = HomeScreen::new(&mut root_node, home_cb);
-        home.refresh(vehicle_cfg, scene_cfg);
+        home.refresh(
+            vehicle_cfg,
+            scene_cfg,
+            !self.selected_vehicle.is_allowed_in(self.selected_scene),
+        );
         home.set_visible(true);
         self.home_screen = Some(home);
 
@@ -160,6 +164,9 @@ impl INode2D for TekdiGame {
 impl TekdiGame {
     #[func]
     pub fn play_game(&mut self) {
+        if !self.selected_vehicle.is_allowed_in(self.selected_scene) {
+            return;
+        }
         self.start_run();
     }
 
@@ -236,13 +243,20 @@ impl TekdiGame {
     #[func]
     pub fn next_vehicle(&mut self) {
         self.selected_vehicle = self.selected_vehicle.next();
+        self.enforce_required_scene_on_vehicle_pick();
         self.on_selection_changed();
     }
 
     #[func]
     pub fn prev_vehicle(&mut self) {
         self.selected_vehicle = self.selected_vehicle.prev();
+        self.enforce_required_scene_on_vehicle_pick();
         self.on_selection_changed();
+    }
+
+    #[func]
+    pub fn is_scene_locked(&self) -> bool {
+        !self.selected_vehicle.is_allowed_in(self.selected_scene)
     }
 
     #[func]
@@ -363,16 +377,31 @@ impl TekdiGame {
         self.backdrop_layer = Some(layer);
     }
 
+    fn enforce_required_scene_on_vehicle_pick(&mut self) {
+        if let Some(required) = self.selected_vehicle.required_scene() {
+            if self.selected_scene != required {
+                self.selected_scene = required;
+                self.rebuild_backdrop();
+            }
+        }
+    }
+
     fn on_selection_changed(&mut self) {
+        let locked = !self.selected_vehicle.is_allowed_in(self.selected_scene);
         if let Some(home) = self.home_screen.as_mut() {
             home.refresh(
                 self.selected_vehicle.config(),
                 self.selected_scene.config(),
+                locked,
             );
         }
         match self.screen {
             AppScreen::Home => self.enter_home(),
-            AppScreen::Playing => self.start_run(),
+            AppScreen::Playing => {
+                if !locked {
+                    self.start_run();
+                }
+            }
         }
     }
 
@@ -453,6 +482,7 @@ impl TekdiGame {
             home.refresh(
                 self.selected_vehicle.config(),
                 self.selected_scene.config(),
+                !self.selected_vehicle.is_allowed_in(self.selected_scene),
             );
             home.set_visible(true);
         }
@@ -494,13 +524,15 @@ impl TekdiGame {
     }
 
     fn step_home(&mut self, dt: f32) {
-        if self.input.just_pressed_confirm() {
+        if self.input.just_pressed_confirm()
+            && self.selected_vehicle.is_allowed_in(self.selected_scene)
+        {
             self.start_run();
             return;
         }
 
         if let Some(vehicle) = self.vehicle.as_mut() {
-            vehicle.idle_step();
+            vehicle.idle_step(dt);
             let pos = vehicle.chassis_position();
             if let Some(camera) = self.camera.as_mut() {
                 camera.update_home(dt, pos);
@@ -596,19 +628,18 @@ impl TekdiGame {
             None => return,
         };
 
-        // Update continuous engine acceleration and brake sound effects.
-        let is_bike = self.selected_vehicle == VehicleId::Bike;
+        // Update continuous engine / helicopter rotor and brake sound effects.
         if let Some(audio) = self.audio.as_mut() {
             audio.update_drive_audio(
                 dt,
-                drive_input.gas,
+                drive_input.gas || drive_input.lift_up,
                 drive_input.brake,
                 has_fuel,
                 crashed,
                 airborne,
                 vel.x,
                 wheel_ratio,
-                is_bike,
+                self.selected_vehicle,
             );
         }
 

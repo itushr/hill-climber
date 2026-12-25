@@ -47,6 +47,12 @@ impl GameplayHud {
         build_jerrycan_visual(&mut fuel_icon);
         layer.add_child(&fuel_icon);
 
+        let mut fuel_outer_white = ColorRect::new_alloc();
+        fuel_outer_white.set_position(Vector2::new(60.0, 20.0));
+        fuel_outer_white.set_size(Vector2::new(FUEL_BAR_WIDTH + 8.0, 24.0));
+        fuel_outer_white.set_color(Color::WHITE);
+        layer.add_child(&fuel_outer_white);
+
         let mut fuel_border = ColorRect::new_alloc();
         fuel_border.set_position(Vector2::new(62.0, 22.0));
         fuel_border.set_size(Vector2::new(FUEL_BAR_WIDTH + 4.0, 20.0));

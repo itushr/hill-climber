@@ -1,7 +1,9 @@
+use std::f32::consts::PI;
+
 use godot::builtin::Side;
 use godot::classes::{
-    Button, CanvasLayer, Control, HBoxContainer, Label, Node2D, PanelContainer, Polygon2D,
-    StyleBox, StyleBoxFlat, VBoxContainer,
+    Button, CanvasLayer, ColorRect, Control, HBoxContainer, Label, Line2D, Node2D, PanelContainer,
+    Polygon2D, StyleBox, StyleBoxFlat, VBoxContainer,
     box_container::AlignmentMode,
     control::{FocusMode, LayoutPreset, MouseFilter, SizeFlags},
 };
@@ -9,7 +11,7 @@ use godot::global::VerticalAlignment;
 use godot::prelude::*;
 
 use crate::scenes::SceneConfig;
-use crate::vehicles::{VehicleConfig, build_vehicle_card_preview};
+use crate::vehicles::{VehicleConfig, build_vehicle_card_preview, circle_points};
 
 const PHOTO_W: f32 = 186.0;
 const PHOTO_H: f32 = 120.0;
@@ -31,6 +33,8 @@ pub struct HomeScreen {
     layer: Gd<CanvasLayer>,
     vehicle_photo_stage: Gd<Node2D>,
     scene_photo_stage: Gd<Node2D>,
+    scene_lock_overlay: Gd<Control>,
+    play_button: Gd<Button>,
 }
 
 impl HomeScreen {
@@ -59,21 +63,23 @@ impl HomeScreen {
         left_dock.add_theme_constant_override("separation", 18);
         left_dock.set_mouse_filter(MouseFilter::IGNORE);
 
-        let (vehicle_card, vehicle_photo_stage) = build_photo_selector_card(
+        let (vehicle_card, vehicle_photo_stage, _unused_lock) = build_photo_selector_card(
             "VehicleCard",
             "PrevVehicleBtn",
             "ChangeVehicleBtn",
             "NextVehicleBtn",
+            false,
             cb.on_prev_vehicle,
             cb.on_next_vehicle,
         );
         left_dock.add_child(&vehicle_card);
 
-        let (scene_card, scene_photo_stage) = build_photo_selector_card(
+        let (scene_card, scene_photo_stage, scene_lock_overlay) = build_photo_selector_card(
             "SceneCard",
             "PrevSceneBtn",
             "ChangeSceneBtn",
             "NextSceneBtn",
+            true,
             cb.on_prev_scene,
             cb.on_next_scene,
         );
@@ -82,7 +88,7 @@ impl HomeScreen {
         root.add_child(&left_dock);
 
         // --- Bottom-Right: Tactile in-game PLAY button ---
-        let play_wrap = build_in_game_play_button(cb.on_play);
+        let (play_wrap, play_button) = build_in_game_play_button(cb.on_play);
         root.add_child(&play_wrap);
 
         parent.add_child(&layer);
@@ -91,6 +97,8 @@ impl HomeScreen {
             layer,
             vehicle_photo_stage,
             scene_photo_stage,
+            scene_lock_overlay,
+            play_button,
         }
     }
 
@@ -98,7 +106,7 @@ impl HomeScreen {
         self.layer.set_visible(visible);
     }
 
-    pub fn refresh(&mut self, vehicle: VehicleConfig, scene: SceneConfig) {
+    pub fn refresh(&mut self, vehicle: VehicleConfig, scene: SceneConfig, scene_locked: bool) {
         clear_children(&mut self.vehicle_photo_stage);
         build_vehicle_card_preview(
             &mut self.vehicle_photo_stage,
@@ -111,20 +119,28 @@ impl HomeScreen {
             &mut self.scene_photo_stage,
             Vector2::new(PHOTO_W, PHOTO_H),
         );
+
+        self.scene_lock_overlay.set_visible(scene_locked);
+        self.play_button.set_disabled(scene_locked);
+        self.play_button.set_modulate(if scene_locked {
+            Color::from_rgba(1.0, 1.0, 1.0, 0.42)
+        } else {
+            Color::WHITE
+        });
     }
 }
 
 /// Builds a sharp-cornered photograph box with three distinct sharp-cornered buttons below:
 /// [Left Vector Arrow]  [CHANGE]  [Right Vector Arrow]
-/// Left arrow cycles previous; CHANGE and Right arrow both cycle next.
 fn build_photo_selector_card(
     card_name: &str,
     prev_btn_name: &str,
     change_btn_name: &str,
     next_btn_name: &str,
+    with_lock_overlay: bool,
     on_prev: Callable,
     on_next: Callable,
-) -> (Gd<VBoxContainer>, Gd<Node2D>) {
+) -> (Gd<VBoxContainer>, Gd<Node2D>, Gd<Control>) {
     let mut column = VBoxContainer::new_alloc();
     column.set_name(card_name);
     column.add_theme_constant_override("separation", 5);
@@ -152,6 +168,18 @@ fn build_photo_selector_card(
     let mut stage = Node2D::new_alloc();
     stage.set_name("PhotoStage");
     clip.add_child(&stage);
+
+    // Crisp monochrome vector padlock overlay (shown when selected scene is locked for this vehicle).
+    let mut lock_overlay = Control::new_alloc();
+    lock_overlay.set_name("SceneLockOverlay");
+    lock_overlay.set_anchors_preset(LayoutPreset::FULL_RECT);
+    lock_overlay.set_mouse_filter(MouseFilter::IGNORE);
+    lock_overlay.set_visible(false);
+    if with_lock_overlay {
+        build_padlock_overlay(&mut lock_overlay, Vector2::new(PHOTO_W, PHOTO_H));
+    }
+    clip.add_child(&lock_overlay);
+
     frame.add_child(&clip);
     column.add_child(&frame);
 
@@ -170,7 +198,78 @@ fn build_photo_selector_card(
     btn_row.add_child(&next_btn);
     column.add_child(&btn_row);
 
-    (column, stage)
+    (column, stage, lock_overlay)
+}
+
+/// Draws a dimmed veil + clean vector padlock icon centered over a locked scene photograph.
+fn build_padlock_overlay(parent: &mut Control, size: Vector2) {
+    let mut veil = ColorRect::new_alloc();
+    veil.set_anchors_preset(LayoutPreset::FULL_RECT);
+    veil.set_color(Color::from_rgba(0.0, 0.0, 0.0, 0.52));
+    veil.set_mouse_filter(MouseFilter::IGNORE);
+    parent.add_child(&veil);
+
+    let mut icon = Node2D::new_alloc();
+    icon.set_position(size * 0.5);
+
+    // U-shaped shackle arch (white outline + black inner stroke).
+    let mut shackle_pts = Vec::with_capacity(17);
+    shackle_pts.push(Vector2::new(-10.0, -2.0));
+    for i in 0..=14 {
+        let theta = PI + (i as f32 / 14.0) * PI;
+        shackle_pts.push(Vector2::new(theta.cos() * 10.0, -11.0 + theta.sin() * 10.0));
+    }
+    shackle_pts.push(Vector2::new(10.0, -2.0));
+    let packed_shackle = PackedVector2Array::from(shackle_pts.as_slice());
+
+    let mut shackle_outer = Line2D::new_alloc();
+    shackle_outer.set_default_color(Color::BLACK);
+    shackle_outer.set_width(7.5);
+    shackle_outer.set_points(&packed_shackle);
+    icon.add_child(&shackle_outer);
+
+    let mut shackle_inner = Line2D::new_alloc();
+    shackle_inner.set_default_color(Color::WHITE);
+    shackle_inner.set_width(3.8);
+    shackle_inner.set_points(&packed_shackle);
+    icon.add_child(&shackle_inner);
+
+    // Padlock body (white fill + sharp black border).
+    let body_pts = PackedVector2Array::from(&[
+        Vector2::new(-16.0, -3.0),
+        Vector2::new(16.0, -3.0),
+        Vector2::new(16.0, 20.0),
+        Vector2::new(-16.0, 20.0),
+    ]);
+    let mut body = Polygon2D::new_alloc();
+    body.set_color(Color::WHITE);
+    body.set_polygon(&body_pts);
+    icon.add_child(&body);
+
+    let mut body_outline = Line2D::new_alloc();
+    body_outline.set_default_color(Color::BLACK);
+    body_outline.set_width(2.4);
+    body_outline.set_closed(true);
+    body_outline.set_points(&body_pts);
+    icon.add_child(&body_outline);
+
+    // Keyhole (circle + slot).
+    let mut keyhole_top = Polygon2D::new_alloc();
+    keyhole_top.set_color(Color::BLACK);
+    keyhole_top.set_polygon(&circle_points(Vector2::new(0.0, 6.0), 3.4, 12));
+    icon.add_child(&keyhole_top);
+
+    let mut keyhole_slot = Polygon2D::new_alloc();
+    keyhole_slot.set_color(Color::BLACK);
+    keyhole_slot.set_polygon(&PackedVector2Array::from(&[
+        Vector2::new(-1.8, 7.0),
+        Vector2::new(1.8, 7.0),
+        Vector2::new(2.4, 14.5),
+        Vector2::new(-2.4, 14.5),
+    ]));
+    icon.add_child(&keyhole_slot);
+
+    parent.add_child(&icon);
 }
 
 fn make_icon_arrow_button(name: &str, point_left: bool, on_press: Callable) -> Gd<Button> {
@@ -182,7 +281,6 @@ fn make_icon_arrow_button(name: &str, point_left: bool, on_press: Callable) -> G
     apply_selector_button_styles(&mut btn);
     btn.connect("pressed", &on_press);
 
-    // Crisp vector chevron/arrow polygon centered inside the button (no cheap text characters).
     let mut icon_wrap = Control::new_alloc();
     icon_wrap.set_anchors_preset(LayoutPreset::FULL_RECT);
     icon_wrap.set_mouse_filter(MouseFilter::IGNORE);
@@ -263,7 +361,7 @@ fn apply_selector_button_styles(btn: &mut Gd<Button>) {
 }
 
 /// Builds a crisp, tactile in-game PLAY button anchored at the bottom-right edge.
-fn build_in_game_play_button(on_play: Callable) -> Gd<Control> {
+fn build_in_game_play_button(on_play: Callable) -> (Gd<Control>, Gd<Button>) {
     let mut wrap = Control::new_alloc();
     wrap.set_name("PlayButtonAnchor");
     wrap.set_anchors_preset(LayoutPreset::BOTTOM_RIGHT);
@@ -305,9 +403,10 @@ fn build_in_game_play_button(on_play: Callable) -> Gd<Control> {
     pressed.set_border_width(Side::BOTTOM, 2);
     pressed.set_corner_radius_all(6);
 
-    btn.add_theme_stylebox_override("normal", &normal.upcast::<StyleBox>());
+    btn.add_theme_stylebox_override("normal", &normal.clone().upcast::<StyleBox>());
     btn.add_theme_stylebox_override("hover", &hover.upcast::<StyleBox>());
     btn.add_theme_stylebox_override("pressed", &pressed.upcast::<StyleBox>());
+    btn.add_theme_stylebox_override("disabled", &normal.upcast::<StyleBox>());
     btn.connect("pressed", &on_play);
 
     let mut inner = HBoxContainer::new_alloc();
@@ -342,7 +441,7 @@ fn build_in_game_play_button(on_play: Callable) -> Gd<Control> {
 
     btn.add_child(&inner);
     wrap.add_child(&btn);
-    wrap
+    (wrap, btn)
 }
 
 fn clear_children(node: &mut Gd<Node2D>) {
