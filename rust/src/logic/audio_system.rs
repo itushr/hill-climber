@@ -20,6 +20,7 @@ const SAMPLE_RATE: i32 = 44_100;
 pub struct AudioSystem {
     shutter_player: Gd<AudioStreamPlayer>,
     flip_player: Gd<AudioStreamPlayer>,
+    splash_player: Gd<AudioStreamPlayer>,
     engine_player: Gd<AudioStreamPlayer>,
     rotor_player: Gd<AudioStreamPlayer>,
     brake_player: Gd<AudioStreamPlayer>,
@@ -41,6 +42,13 @@ impl AudioSystem {
         flip_player.set_volume_db(-4.0);
         flip_player.set_stream(&synthesize_flip_chime().upcast::<AudioStream>());
         parent.add_child(&flip_player);
+
+        let mut splash_player = AudioStreamPlayer::new_alloc();
+        splash_player.set_name("OarSplashAudioPlayer");
+        splash_player.set_process_mode(ProcessMode::ALWAYS);
+        splash_player.set_volume_db(-7.0);
+        splash_player.set_stream(&synthesize_oar_splash().upcast::<AudioStream>());
+        parent.add_child(&splash_player);
 
         let mut engine_player = AudioStreamPlayer::new_alloc();
         engine_player.set_name("EngineAudioPlayer");
@@ -66,6 +74,7 @@ impl AudioSystem {
         Self {
             shutter_player,
             flip_player,
+            splash_player,
             engine_player,
             rotor_player,
             brake_player,
@@ -76,6 +85,10 @@ impl AudioSystem {
 
     pub fn play_shutter(&mut self) {
         self.shutter_player.play();
+    }
+
+    pub fn play_oar_splash(&mut self) {
+        self.splash_player.play();
     }
 
     pub fn play_flip_score(&mut self, combo: i32) {
@@ -111,6 +124,11 @@ impl AudioSystem {
         wheel_speed_ratio: f32,
         vehicle_id: VehicleId,
     ) {
+        if vehicle_id == VehicleId::Boat {
+            self.stop_vehicle_loops();
+            return;
+        }
+
         if vehicle_id == VehicleId::Helicopter {
             if self.engine_player.is_playing() {
                 self.engine_player.stop();
@@ -215,6 +233,43 @@ impl AudioSystem {
             self.brake_player.stop();
         }
     }
+}
+
+/// Synthesizes a soft natural oar-dip water splash ("shwoosh!") for rowing strokes.
+fn synthesize_oar_splash() -> Gd<AudioStreamWav> {
+    let duration_sec = 0.24_f32;
+    let total_samples = (SAMPLE_RATE as f32 * duration_sec) as usize;
+    let mut bytes = Vec::with_capacity(total_samples * 2);
+
+    let mut seed: u32 = 0x71D3_9A41;
+    let mut lp1 = 0.0_f32;
+    let mut lp2 = 0.0_f32;
+
+    for i in 0..total_samples {
+        let t = i as f32 / SAMPLE_RATE as f32;
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        let white = ((seed as f32) / (u32::MAX as f32)) * 2.0 - 1.0;
+
+        lp1 += (white - lp1) * 0.16;
+        lp2 += (lp1 - lp2) * 0.025;
+        let water_noise = lp1 - lp2;
+
+        let attack = (t / 0.045).min(1.0);
+        let decay = (-t * 11.5).exp();
+        let dip_thump = (TAU * 145.0 * t).sin() * (-t * 28.0).exp() * 0.22;
+        let sample = ((water_noise * 1.85 + dip_thump) * attack * decay).clamp(-1.0, 1.0);
+        let pcm = (sample * i16::MAX as f32) as i16;
+        bytes.extend_from_slice(&pcm.to_le_bytes());
+    }
+
+    let mut wav = AudioStreamWav::new_gd();
+    wav.set_format(Format::FORMAT_16_BITS);
+    wav.set_mix_rate(SAMPLE_RATE);
+    wav.set_stereo(false);
+    wav.set_data(&PackedByteArray::from(bytes.as_slice()));
+    wav
 }
 
 /// Synthesizes a seamless rhythmic helicopter rotor "whup-whup-whup" loop.

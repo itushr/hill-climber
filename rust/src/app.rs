@@ -8,6 +8,8 @@ use crate::logic::input_handler::InputHandler;
 use crate::logic::score_system::ScoreSystem;
 use crate::logic::terrain_builder::TerrainBuilder;
 use crate::logic::vehicle_physics::ActiveVehicle;
+use crate::logic::water_system::WaterSystem;
+use crate::logic::wind_system::WindSystem;
 use crate::scenes::SceneId;
 use crate::screens::AppScreen;
 use crate::screens::game_over::GameOverScreen;
@@ -41,6 +43,8 @@ pub struct TekdiGame {
     backdrop_layer: Option<Gd<CanvasLayer>>,
     world_root: Option<Gd<Node2D>>,
     terrain: Option<TerrainBuilder>,
+    water: Option<WaterSystem>,
+    wind: Option<WindSystem>,
     vehicle: Option<ActiveVehicle>,
     camera: Option<CameraController>,
     audio: Option<AudioSystem>,
@@ -69,6 +73,8 @@ impl INode2D for TekdiGame {
             backdrop_layer: None,
             world_root: None,
             terrain: None,
+            water: None,
+            wind: None,
             vehicle: None,
             camera: None,
             audio: None,
@@ -120,7 +126,11 @@ impl INode2D for TekdiGame {
         root_node.add_child(&world_root);
 
         let terrain = TerrainBuilder::new(&mut world_root, scene_cfg);
+        let water = WaterSystem::new(&mut world_root);
+        let wind = WindSystem::new(&mut world_root);
         self.terrain = Some(terrain);
+        self.water = Some(water);
+        self.wind = Some(wind);
         self.world_root = Some(world_root);
 
         let camera = CameraController::new(&mut root_node);
@@ -243,20 +253,15 @@ impl TekdiGame {
     #[func]
     pub fn next_vehicle(&mut self) {
         self.selected_vehicle = self.selected_vehicle.next();
-        self.enforce_required_scene_on_vehicle_pick();
+        self.enforce_allowed_scene_on_vehicle_pick();
         self.on_selection_changed();
     }
 
     #[func]
     pub fn prev_vehicle(&mut self) {
         self.selected_vehicle = self.selected_vehicle.prev();
-        self.enforce_required_scene_on_vehicle_pick();
+        self.enforce_allowed_scene_on_vehicle_pick();
         self.on_selection_changed();
-    }
-
-    #[func]
-    pub fn is_scene_locked(&self) -> bool {
-        !self.selected_vehicle.is_allowed_in(self.selected_scene)
     }
 
     #[func]
@@ -271,6 +276,11 @@ impl TekdiGame {
         self.selected_scene = self.selected_scene.prev();
         self.rebuild_backdrop();
         self.on_selection_changed();
+    }
+
+    #[func]
+    pub fn is_scene_locked(&self) -> bool {
+        !self.selected_vehicle.is_allowed_in(self.selected_scene)
     }
 
     #[func]
@@ -294,6 +304,38 @@ impl TekdiGame {
             .as_ref()
             .map(|v| v.is_driver_detached())
             .unwrap_or(false)
+    }
+
+    #[func]
+    pub fn is_vehicle_rowing(&self) -> bool {
+        self.vehicle
+            .as_ref()
+            .map(|v| v.is_rowing())
+            .unwrap_or(false)
+    }
+
+    #[func]
+    pub fn get_oar_stroke_phase(&self) -> f32 {
+        self.vehicle
+            .as_ref()
+            .map(|v| v.oar_stroke_phase())
+            .unwrap_or(0.0)
+    }
+
+    #[func]
+    pub fn get_wind_visibility(&self) -> f32 {
+        self.wind
+            .as_ref()
+            .map(|w| w.max_visibility())
+            .unwrap_or(0.0)
+    }
+
+    #[func]
+    pub fn get_first_wind_height(&self) -> f32 {
+        self.wind
+            .as_ref()
+            .map(|w| w.first_band_height())
+            .unwrap_or(0.0)
     }
 
     #[func]
@@ -377,10 +419,10 @@ impl TekdiGame {
         self.backdrop_layer = Some(layer);
     }
 
-    fn enforce_required_scene_on_vehicle_pick(&mut self) {
-        if let Some(required) = self.selected_vehicle.required_scene() {
-            if self.selected_scene != required {
-                self.selected_scene = required;
+    fn enforce_allowed_scene_on_vehicle_pick(&mut self) {
+        if !self.selected_vehicle.is_allowed_in(self.selected_scene) {
+            if let Some(preferred) = self.selected_vehicle.preferred_scene() {
+                self.selected_scene = preferred;
                 self.rebuild_backdrop();
             }
         }
@@ -408,6 +450,7 @@ impl TekdiGame {
     fn spawn_selected_stage_and_vehicle(&mut self, with_fuel_pickups: bool) -> Vector2 {
         let scene_cfg = self.selected_scene.config();
         let vehicle_cfg = self.selected_vehicle.config();
+        let is_water = scene_cfg.physics.is_water;
 
         if let Some(old_vehicle) = self.vehicle.take() {
             old_vehicle.despawn();
@@ -417,6 +460,15 @@ impl TekdiGame {
             terrain.set_scene(scene_cfg);
         }
 
+        if let Some(water) = self.water.as_mut() {
+            water.set_active(is_water);
+        }
+
+        // Altitude wind bands are active only for Helicopter flying over Water.
+        if let Some(wind) = self.wind.as_mut() {
+            wind.configure(is_water && self.selected_vehicle == VehicleId::Helicopter);
+        }
+
         self.fuel.reset(
             vehicle_cfg.physics.fuel_capacity,
             vehicle_cfg.physics.fuel_drain_idle,
@@ -424,9 +476,25 @@ impl TekdiGame {
             scene_cfg.physics.fuel_interval_px,
         );
 
-        let spawn_y =
-            (scene_cfg.physics.sample_height)(SPAWN_X) - vehicle_cfg.physics.spawn_clearance_y;
-        let spawn_pos = Vector2::new(SPAWN_X, spawn_y);
+        let surface_y = if is_water {
+            self.water
+                .as_ref()
+                .map(|w| w.sample_height(SPAWN_X))
+                .unwrap_or(340.0)
+        } else {
+            (scene_cfg.physics.sample_height)(SPAWN_X)
+        };
+
+        let clearance = if is_water {
+            match self.selected_vehicle {
+                VehicleId::Boat => 14.0,
+                VehicleId::Helicopter => 36.0,
+                _ => 42.0,
+            }
+        } else {
+            vehicle_cfg.physics.spawn_clearance_y
+        };
+        let spawn_pos = Vector2::new(SPAWN_X, surface_y - clearance);
 
         if let Some(mut world_root) = self.world_root.clone() {
             let vehicle = ActiveVehicle::spawn(
@@ -434,15 +502,27 @@ impl TekdiGame {
                 spawn_pos,
                 vehicle_cfg,
                 scene_cfg.physics.gravity_scale,
+                is_water,
             );
             self.vehicle = Some(vehicle);
 
             if with_fuel_pickups {
-                self.fuel.update_pickups(
-                    &mut world_root,
-                    SPAWN_X,
-                    scene_cfg.physics.sample_height,
-                );
+                if is_water {
+                    if let Some(water) = self.water.as_ref() {
+                        self.fuel.update_pickups_with_surface(
+                            &mut world_root,
+                            SPAWN_X,
+                            |x| water.sample_height(x),
+                            true,
+                        );
+                    }
+                } else {
+                    self.fuel.update_pickups(
+                        &mut world_root,
+                        SPAWN_X,
+                        scene_cfg.physics.sample_height,
+                    );
+                }
             }
         }
 
@@ -531,8 +611,12 @@ impl TekdiGame {
             return;
         }
 
-        if let Some(vehicle) = self.vehicle.as_mut() {
-            vehicle.idle_step(dt);
+        if let Some(water) = self.water.as_mut() {
+            water.step(dt, SPAWN_X);
+        }
+
+        if let (Some(vehicle), Some(water)) = (self.vehicle.as_mut(), self.water.as_ref()) {
+            vehicle.idle_step(dt, water);
             let pos = vehicle.chassis_position();
             if let Some(camera) = self.camera.as_mut() {
                 camera.update_home(dt, pos);
@@ -589,11 +673,37 @@ impl TekdiGame {
             self.fuel.consume(dt, drive_input.gas || drive_input.brake);
         }
 
+        let pre_pos = self
+            .vehicle
+            .as_ref()
+            .map(|v| v.chassis_position())
+            .unwrap_or(Vector2::new(SPAWN_X, 340.0));
+
+        if let Some(water) = self.water.as_mut() {
+            water.step(dt, pre_pos.x);
+        }
+
+        // Apply altitude-specific invisible-until-reached winds for Helicopter over Water.
+        if let Some(wind) = self.wind.as_mut() {
+            let (wind_force, wind_torque) = wind.step(dt, pre_pos);
+            if wind_force != Vector2::ZERO || wind_torque != 0.0 {
+                if let Some(vehicle) = self.vehicle.as_mut() {
+                    vehicle.apply_external_wind(wind_force, wind_torque);
+                }
+            }
+        }
+
         let has_fuel = self.fuel.has_fuel();
-        let events = match self.vehicle.as_mut() {
-            Some(v) => v.physics_step(dt, drive_input, has_fuel),
-            None => return,
+        let events = match (self.vehicle.as_mut(), self.water.as_ref()) {
+            (Some(v), Some(water)) => v.physics_step(dt, drive_input, has_fuel, water),
+            _ => return,
         };
+
+        if events.oar_splashed_now {
+            if let Some(audio) = self.audio.as_mut() {
+                audio.play_oar_splash();
+            }
+        }
 
         if events.flips_completed_now > 0 {
             let awards = self.score.record_flips(events.flips_completed_now);
@@ -628,7 +738,6 @@ impl TekdiGame {
             None => return,
         };
 
-        // Update continuous engine / helicopter rotor and brake sound effects.
         if let Some(audio) = self.audio.as_mut() {
             audio.update_drive_audio(
                 dt,
@@ -686,10 +795,24 @@ impl TekdiGame {
             terrain.update_around(chassis_pos.x);
         }
 
-        let sample_height = self.selected_scene.config().physics.sample_height;
+        let scene_cfg = self.selected_scene.config();
         if let Some(mut world_root) = self.world_root.clone() {
-            self.fuel
-                .update_pickups(&mut world_root, chassis_pos.x, sample_height);
+            if scene_cfg.physics.is_water {
+                if let Some(water) = self.water.as_ref() {
+                    self.fuel.update_pickups_with_surface(
+                        &mut world_root,
+                        chassis_pos.x,
+                        |x| water.sample_height(x),
+                        true,
+                    );
+                }
+            } else {
+                self.fuel.update_pickups(
+                    &mut world_root,
+                    chassis_pos.x,
+                    scene_cfg.physics.sample_height,
+                );
+            }
         }
 
         if let Some(camera) = self.camera.as_mut() {

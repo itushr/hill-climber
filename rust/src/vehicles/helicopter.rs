@@ -8,13 +8,13 @@ use super::{
 };
 
 /// Helicopter overrides only rotorcraft-specific physics & drawing properties.
-/// Locked exclusively to `SceneId::Cavern`.
+/// Allowed in Cavern and Water stages; other scenes remain locked.
 pub fn config() -> VehicleConfig {
     VehicleConfig {
         id: VehicleId::Helicopter,
         physics: VehiclePhysics {
             mode: VehicleMode::Rotorcraft,
-            required_scene: Some(SceneId::Cavern),
+            allowed_scenes: Some(&[SceneId::Cavern, SceneId::Water]),
 
             chassis_mass: 18.0,
             center_of_mass: Vector2::new(2.0, 4.0),

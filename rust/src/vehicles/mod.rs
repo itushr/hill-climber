@@ -1,4 +1,5 @@
 pub mod bike;
+pub mod boat;
 pub mod buggy;
 pub mod helicopter;
 
@@ -14,6 +15,7 @@ pub enum VehicleId {
     Buggy,
     Bike,
     Helicopter,
+    Boat,
 }
 
 impl VehicleId {
@@ -21,6 +23,7 @@ impl VehicleId {
         VehicleId::Buggy,
         VehicleId::Bike,
         VehicleId::Helicopter,
+        VehicleId::Boat,
     ];
 
     pub fn next(self) -> Self {
@@ -38,19 +41,24 @@ impl VehicleId {
             VehicleId::Buggy => buggy::config(),
             VehicleId::Bike => bike::config(),
             VehicleId::Helicopter => helicopter::config(),
+            VehicleId::Boat => boat::config(),
         }
     }
 
     /// Returns whether this vehicle is allowed to play in the given scene.
     pub fn is_allowed_in(self, scene: SceneId) -> bool {
-        match self.config().physics.required_scene {
-            Some(only_scene) => scene == only_scene,
+        match self.config().physics.allowed_scenes {
+            Some(list) => list.contains(&scene),
             None => true,
         }
     }
 
-    pub fn required_scene(self) -> Option<SceneId> {
-        self.config().physics.required_scene
+    /// Preferred scene to auto-select if the currently active scene is locked for this vehicle.
+    pub fn preferred_scene(self) -> Option<SceneId> {
+        self.config()
+            .physics
+            .allowed_scenes
+            .and_then(|list| list.first().copied())
     }
 }
 
@@ -58,6 +66,7 @@ impl VehicleId {
 pub enum VehicleMode {
     Wheeled,
     Rotorcraft,
+    Boat,
 }
 
 /// Complete vehicle definition split into physics behavior and visual drawing properties.
@@ -73,9 +82,9 @@ pub struct VehicleConfig {
 #[derive(Clone, Copy)]
 pub struct VehiclePhysics {
     pub mode: VehicleMode,
-    /// When `Some(scene)`, this vehicle may only be played in that specific scene
+    /// When `Some(scenes)`, this vehicle may only be played in those scenes
     /// and all other scenes are locked while this vehicle is selected.
-    pub required_scene: Option<SceneId>,
+    pub allowed_scenes: Option<&'static [SceneId]>,
 
     // Mass & geometry
     pub chassis_mass: f32,
@@ -130,6 +139,13 @@ pub struct VehiclePhysics {
     pub rotor_stabilize_gain: f32,
     pub rotor_linear_damp: f32,
 
+    // Water buoyancy & rowing physics (boat mode)
+    pub boat_buoyancy_k: f32,
+    pub boat_row_force: f32,
+    pub boat_back_force: f32,
+    pub boat_wave_strike_force: f32,
+    pub boat_stroke_speed: f32,
+
     // Fuel
     pub fuel_capacity: f32,
     pub fuel_drain_idle: f32,
@@ -143,7 +159,7 @@ impl Default for VehiclePhysics {
     fn default() -> Self {
         Self {
             mode: VehicleMode::Wheeled,
-            required_scene: None,
+            allowed_scenes: None,
 
             chassis_mass: 24.0,
             wheel_mass: 3.5,
@@ -191,6 +207,12 @@ impl Default for VehiclePhysics {
             rotor_max_pitch: 0.28,
             rotor_stabilize_gain: 260_000.0,
             rotor_linear_damp: 0.85,
+
+            boat_buoyancy_k: 440.0,
+            boat_row_force: 22_000.0,
+            boat_back_force: 13_500.0,
+            boat_wave_strike_force: 6_200.0,
+            boat_stroke_speed: 5.4,
 
             fuel_capacity: 100.0,
             fuel_drain_idle: 1.6,
@@ -376,7 +398,6 @@ pub fn build_vehicle_card_preview(parent: &mut Node2D, config: VehicleConfig, si
             }
         }
         VehicleMode::Rotorcraft => {
-            // Landing skids bottom sits at y = +32.0 in helicopter local space.
             let skid_bottom = 32.0;
             rig.set_position(Vector2::new(
                 size.x * 0.5 + config.drawing.preview_offset.x,
@@ -384,7 +405,6 @@ pub fn build_vehicle_card_preview(parent: &mut Node2D, config: VehicleConfig, si
             ));
             rig.set_scale(Vector2::new(scale, scale));
 
-            // Static main rotor blade across the top mast.
             let span = config.drawing.main_rotor_span;
             let anchor = config.drawing.main_rotor_anchor;
             let mut blade = Line2D::new_alloc();
@@ -404,6 +424,17 @@ pub fn build_vehicle_card_preview(parent: &mut Node2D, config: VehicleConfig, si
                 config.drawing.color,
             );
             rig.add_child(&tail_rotor);
+        }
+        VehicleMode::Boat => {
+            let hull_bottom = 18.0;
+            rig.set_position(Vector2::new(
+                size.x * 0.5 + config.drawing.preview_offset.x,
+                ground_y - hull_bottom * scale + config.drawing.preview_offset.y,
+            ));
+            rig.set_scale(Vector2::new(scale, scale));
+
+            // Static oar + rower arm pose for the photo preview.
+            boat::build_static_preview_oar(&mut rig, config.drawing.color);
         }
     }
 
