@@ -72,6 +72,10 @@ impl FuelSystem {
         self.current = (self.current - rate * dt).max(0.0);
     }
 
+    pub fn drain_all(&mut self) {
+        self.current = 0.0;
+    }
+
     pub fn update_pickups(
         &mut self,
         world_parent: &mut Node2D,
