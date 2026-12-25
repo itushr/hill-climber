@@ -1,14 +1,16 @@
 use std::f32::consts::{PI, TAU};
 
 use godot::classes::{
-    Area2D, CircleShape2D, CollisionPolygon2D, CollisionShape2D, DampedSpringJoint2D,
-    GrooveJoint2D, Line2D, Node2D, PhysicsMaterial, RigidBody2D,
+    Area2D, CapsuleShape2D, CircleShape2D, CollisionPolygon2D, CollisionShape2D,
+    DampedSpringJoint2D, GrooveJoint2D, Line2D, Node2D, PhysicsMaterial, PinJoint2D, RigidBody2D,
     rigid_body_2d::CenterOfMassMode,
 };
 use godot::prelude::*;
 
 use crate::logic::input_handler::DriveInput;
-use crate::vehicles::{VehicleConfig, VehicleDrawing, VehiclePhysics, draw_wheel_visual};
+use crate::vehicles::{
+    VehicleConfig, VehicleDrawing, VehiclePhysics, build_attached_driver_node, draw_wheel_visual,
+};
 
 /// Time (seconds) to smoothly ramp air-pitch authority in after leaving the ground
 /// so micro-bumps never cause sudden snapping.
@@ -17,8 +19,8 @@ const AIR_RAMP_SECONDS: f32 = 0.14;
 #[derive(Default, Clone, Copy)]
 pub struct VehicleStepEvents {
     pub crashed_now: bool,
-    pub backflips: i32,
-    pub frontflips: i32,
+    pub flips_completed_now: i32,
+    pub landed_now: bool,
 }
 
 pub struct ActiveVehicle {
@@ -27,16 +29,18 @@ pub struct ActiveVehicle {
     rear_wheel: Gd<RigidBody2D>,
     front_wheel: Gd<RigidBody2D>,
     head_sensor: Gd<Area2D>,
+    attached_driver: Gd<Node2D>,
+    detached_torso: Option<Gd<RigidBody2D>>,
     rear_strut: Gd<Line2D>,
     front_strut: Gd<Line2D>,
     physics: VehiclePhysics,
     drawing: VehicleDrawing,
+    gravity_scale: f32,
     crashed: bool,
+    was_airborne: bool,
     airborne_time: f32,
     air_rotation_accum: f32,
     prev_chassis_angle: f32,
-    pending_backflips: i32,
-    pending_frontflips: i32,
     total_backflips: i32,
     total_frontflips: i32,
 }
@@ -86,6 +90,10 @@ impl ActiveVehicle {
         chassis_visuals.set_name("ChassisVisuals");
         (draw.build_chassis_visuals)(&mut chassis_visuals, draw.color);
         chassis.add_child(&chassis_visuals);
+
+        // Attached driver silhouette (hidden and replaced by a free-falling ragdoll upon head impact).
+        let attached_driver = build_attached_driver_node(&config);
+        chassis.add_child(&attached_driver);
 
         // --- Driver head crash sensor ---
         let mut head_sensor = Area2D::new_alloc();
@@ -141,16 +149,18 @@ impl ActiveVehicle {
             rear_wheel,
             front_wheel,
             head_sensor,
+            attached_driver,
+            detached_torso: None,
             rear_strut,
             front_strut,
             physics: phys,
             drawing: draw,
+            gravity_scale,
             crashed: false,
+            was_airborne: false,
             airborne_time: 0.0,
             air_rotation_accum: 0.0,
             prev_chassis_angle: 0.0,
-            pending_backflips: 0,
-            pending_frontflips: 0,
             total_backflips: 0,
             total_frontflips: 0,
         };
@@ -166,6 +176,17 @@ impl ActiveVehicle {
         self.chassis.get_global_position()
     }
 
+    pub fn focus_position(&self) -> Vector2 {
+        if let Some(torso) = self.detached_torso.as_ref() {
+            // Blend camera gently between empty vehicle and fallen driver so both stay framed.
+            self.chassis
+                .get_global_position()
+                .lerp(torso.get_global_position(), 0.55)
+        } else {
+            self.chassis.get_global_position()
+        }
+    }
+
     pub fn chassis_rotation(&self) -> f32 {
         self.chassis.get_rotation()
     }
@@ -176,6 +197,10 @@ impl ActiveVehicle {
 
     pub fn total_flips(&self) -> i32 {
         self.total_backflips + self.total_frontflips
+    }
+
+    pub fn is_driver_detached(&self) -> bool {
+        self.detached_torso.is_some()
     }
 
     pub fn is_airborne(&self) -> bool {
@@ -190,6 +215,13 @@ impl ActiveVehicle {
         self.front_wheel.set_linear_velocity(vel);
     }
 
+    pub fn trigger_crash_for_test(&mut self) {
+        if !self.crashed {
+            self.crashed = true;
+            self.detach_driver_ragdoll();
+        }
+    }
+
     pub fn idle_step(&mut self) {
         self.update_strut_visuals();
         self.apply_engine_braking();
@@ -202,6 +234,7 @@ impl ActiveVehicle {
 
         if !self.crashed && self.head_sensor.has_overlapping_bodies() {
             self.crashed = true;
+            self.detach_driver_ragdoll();
             events.crashed_now = true;
         }
 
@@ -228,24 +261,22 @@ impl ActiveVehicle {
 
             while self.air_rotation_accum <= -TAU * 0.85 {
                 self.air_rotation_accum += TAU;
-                self.pending_backflips += 1;
                 self.total_backflips += 1;
+                events.flips_completed_now += 1;
             }
             while self.air_rotation_accum >= TAU * 0.85 {
                 self.air_rotation_accum -= TAU;
-                self.pending_frontflips += 1;
                 self.total_frontflips += 1;
+                events.flips_completed_now += 1;
             }
         } else {
-            if !self.crashed {
-                events.backflips = self.pending_backflips;
-                events.frontflips = self.pending_frontflips;
+            if self.was_airborne {
+                events.landed_now = true;
             }
             self.airborne_time = 0.0;
             self.air_rotation_accum = 0.0;
-            self.pending_backflips = 0;
-            self.pending_frontflips = 0;
         }
+        self.was_airborne = airborne;
 
         if self.crashed {
             self.apply_engine_braking();
@@ -274,11 +305,110 @@ impl ActiveVehicle {
         events
     }
 
-    /// Smooth, progressive mid-air pitch & flip control:
-    /// - Ramps authority gently over `AIR_RAMP_SECONDS` so small bumps stay steady.
-    /// - Uses proportional-to-target angular torque so flips accelerate naturally and ease into
-    ///   their peak spin rate instead of snapping harshly.
-    /// - Lets angular inertia glide naturally when pedals are released.
+    /// Detaches the driver from the chassis and spawns a free-falling, articulated
+    /// 2-body ragdoll (torso + head joined by a damped neck PinJoint2D) that inherits
+    /// the vehicle's exact velocity and tumbles realistically over the terrain.
+    fn detach_driver_ragdoll(&mut self) {
+        self.attached_driver.set_visible(false);
+
+        let xf = self.chassis.get_global_transform();
+        let rot = self.chassis.get_rotation();
+        let chassis_vel = self.chassis.get_linear_velocity();
+        let chassis_omega = self.chassis.get_angular_velocity();
+
+        let torso_world_pos = xf * self.physics.driver_anchor;
+        let head_world_pos = xf * (self.physics.driver_anchor + self.physics.driver_head_offset);
+
+        let torso_offset = torso_world_pos - self.chassis.get_global_position();
+        let head_offset = head_world_pos - self.chassis.get_global_position();
+        let torso_vel =
+            chassis_vel + Vector2::new(-chassis_omega * torso_offset.y, chassis_omega * torso_offset.x);
+        let head_vel =
+            chassis_vel + Vector2::new(-chassis_omega * head_offset.y, chassis_omega * head_offset.x);
+
+        // Gentle upward/outward separation so the driver cleanly clears the cockpit/bike on impact.
+        let eject_boost = Vector2::new(chassis_vel.x.signum() * 35.0, -75.0);
+
+        let mut ragdoll_mat = PhysicsMaterial::new_gd();
+        ragdoll_mat.set_friction(0.76);
+        ragdoll_mat.set_bounce(0.16);
+
+        let mut ragdoll_root = Node2D::new_alloc();
+        ragdoll_root.set_name("DetachedDriverRagdoll");
+        ragdoll_root.set_z_index(3);
+        self.root.add_child(&ragdoll_root);
+
+        // --- Free-falling Torso ---
+        let mut torso = RigidBody2D::new_alloc();
+        torso.set_name("DriverTorso");
+        torso.set_position(torso_world_pos);
+        torso.set_rotation(rot);
+        torso.set_mass(2.4);
+        torso.set_gravity_scale(self.gravity_scale);
+        torso.set_linear_velocity(torso_vel + eject_boost);
+        torso.set_angular_velocity(chassis_omega * 0.8 + 1.8);
+        torso.set_angular_damp(0.5);
+        torso.set_linear_damp(0.08);
+        torso.set_physics_material_override(&ragdoll_mat);
+        // Layer 16 = detached driver, Mask 1 = terrain only (never jams inside vehicle cage).
+        torso.set_collision_layer(16);
+        torso.set_collision_mask(1);
+
+        let mut torso_shape = CapsuleShape2D::new_gd();
+        torso_shape.set_radius(self.physics.driver_torso_radius);
+        torso_shape.set_height(self.physics.driver_torso_height);
+        let mut torso_col = CollisionShape2D::new_alloc();
+        torso_col.set_shape(&torso_shape);
+        torso.add_child(&torso_col);
+
+        let mut torso_vis = Node2D::new_alloc();
+        (self.drawing.build_driver_torso_visuals)(&mut torso_vis, self.drawing.color);
+        torso.add_child(&torso_vis);
+        ragdoll_root.add_child(&torso);
+
+        // --- Free-falling Head ---
+        let mut head = RigidBody2D::new_alloc();
+        head.set_name("DriverHead");
+        head.set_position(head_world_pos);
+        head.set_rotation(rot);
+        head.set_mass(0.95);
+        head.set_gravity_scale(self.gravity_scale);
+        head.set_linear_velocity(head_vel + eject_boost * 1.15);
+        head.set_angular_velocity(chassis_omega * 0.9 - 2.4);
+        head.set_angular_damp(0.45);
+        head.set_linear_damp(0.08);
+        head.set_physics_material_override(&ragdoll_mat);
+        head.set_collision_layer(16);
+        head.set_collision_mask(1);
+
+        let mut head_shape = CircleShape2D::new_gd();
+        head_shape.set_radius(self.physics.driver_head_radius);
+        let mut head_col = CollisionShape2D::new_alloc();
+        head_col.set_shape(&head_shape);
+        head.add_child(&head_col);
+
+        let mut head_vis = Node2D::new_alloc();
+        (self.drawing.build_driver_head_visuals)(&mut head_vis, self.drawing.color);
+        head.add_child(&head_vis);
+        ragdoll_root.add_child(&head);
+
+        // --- Articulated Neck Joint ---
+        let neck_pos = torso_world_pos.lerp(head_world_pos, 0.58);
+        let mut neck = PinJoint2D::new_alloc();
+        neck.set_name("DriverNeckJoint");
+        neck.set_position(neck_pos);
+        neck.set_node_a(&torso.get_path());
+        neck.set_node_b(&head.get_path());
+        neck.set_exclude_nodes_from_collision(true);
+        neck.set_softness(0.28);
+        neck.set_angular_limit_enabled(true);
+        neck.set_angular_limit_lower(-0.85);
+        neck.set_angular_limit_upper(0.85);
+        ragdoll_root.add_child(&neck);
+
+        self.detached_torso = Some(torso);
+    }
+
     fn apply_natural_air_pitch(&mut self, input: DriveInput, has_fuel: bool) {
         let blend = (self.airborne_time / AIR_RAMP_SECONDS).clamp(0.0, 1.0);
         let smooth_blend = blend * blend * (3.0 - 2.0 * blend);
@@ -297,18 +427,15 @@ impl ActiveVehicle {
         };
 
         let Some(target) = target_omega else {
-            // Pedals released: coast naturally on angular momentum & air damping.
             return;
         };
 
         let error = target - omega;
-        // Only apply corrective torque when accelerating toward the requested spin direction.
         if (target < 0.0 && error < 0.0) || (target > 0.0 && error > 0.0) {
             let max_t = self.physics.air_pitch_max_torque * smooth_blend;
             let torque = (error * self.physics.air_pitch_gain * smooth_blend).clamp(-max_t, max_t);
             self.chassis.apply_torque(torque);
 
-            // Subtle balanced wheel couple (zero net linear force) so suspension feels supple, not welded.
             let angle = self.chassis.get_rotation();
             let roof_up = Vector2::new(angle.sin(), -angle.cos());
             let wheelbase = (self.physics.front_wheel_offset.x - self.physics.rear_wheel_offset.x)

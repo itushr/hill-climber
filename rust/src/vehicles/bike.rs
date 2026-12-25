@@ -15,8 +15,14 @@ pub fn config() -> VehicleConfig {
             front_wheel_offset: Vector2::new(44.0, 25.0),
             center_of_mass: Vector2::new(-2.0, 5.0),
             head_sensor_offset: Vector2::new(-2.0, -40.0),
-            head_sensor_radius: 12.0,
+            head_sensor_radius: 11.0,
             spawn_clearance_y: 58.0,
+
+            driver_anchor: Vector2::new(-10.0, -21.0),
+            driver_head_offset: Vector2::new(8.0, -19.5),
+            driver_head_radius: 9.2,
+            driver_torso_radius: 6.5,
+            driver_torso_height: 24.0,
 
             suspension_mount_y: 17.0,
             suspension_travel: 40.0,
@@ -54,6 +60,8 @@ pub fn config() -> VehicleConfig {
             wheel_spokes: 6,
             preview_scale: 0.86,
             build_chassis_visuals,
+            build_driver_torso_visuals,
+            build_driver_head_visuals,
             ..VehicleDrawing::default()
         },
     }
@@ -127,48 +135,54 @@ fn build_chassis_visuals(parent: &mut Node2D, color: Color) {
         Vector2::new(14.0, -28.0),
     ]));
     parent.add_child(&handlebar);
+}
 
+/// Rider body, leg, and arms relative to `driver_anchor` (`(-10.0, -21.0)` in chassis space).
+fn build_driver_torso_visuals(parent: &mut Node2D, color: Color) {
     let mut leg = Line2D::new_alloc();
     leg.set_default_color(color);
-    leg.set_width(7.5);
+    leg.set_width(7.0);
     leg.set_points(&PackedVector2Array::from(&[
-        Vector2::new(-16.0, -13.0),
-        Vector2::new(2.0, -4.0),
-        Vector2::new(-5.0, 12.0),
+        Vector2::new(-6.0, 8.0),
+        Vector2::new(12.0, 17.0),
+        Vector2::new(5.0, 32.0),
     ]));
     parent.add_child(&leg);
 
     let mut torso = Polygon2D::new_alloc();
     torso.set_color(color);
     torso.set_polygon(&PackedVector2Array::from(&[
-        Vector2::new(-22.0, -13.0),
-        Vector2::new(-11.0, -34.0),
-        Vector2::new(3.0, -32.0),
-        Vector2::new(-7.0, -10.0),
+        Vector2::new(-11.0, 8.0),
+        Vector2::new(-1.0, -12.0),
+        Vector2::new(12.0, -10.0),
+        Vector2::new(3.0, 11.0),
     ]));
     parent.add_child(&torso);
 
     let mut arm = Line2D::new_alloc();
     arm.set_default_color(color);
-    arm.set_width(5.5);
+    arm.set_width(5.0);
     arm.set_points(&PackedVector2Array::from(&[
-        Vector2::new(-4.0, -31.0),
-        Vector2::new(7.0, -25.0),
-        Vector2::new(16.0, -27.0),
+        Vector2::new(6.0, -9.0),
+        Vector2::new(17.0, -4.0),
+        Vector2::new(25.0, -6.0),
     ]));
     parent.add_child(&arm);
+}
 
+/// Motocross helmet with visor peak centered at local origin (`driver_anchor + driver_head_offset`).
+fn build_driver_head_visuals(parent: &mut Node2D, color: Color) {
     let mut helmet = Polygon2D::new_alloc();
     helmet.set_color(color);
-    helmet.set_polygon(&circle_points(Vector2::new(-2.0, -41.0), 10.0, 16));
+    helmet.set_polygon(&circle_points(Vector2::ZERO, 9.2, 16));
     parent.add_child(&helmet);
 
     let mut visor = Polygon2D::new_alloc();
     visor.set_color(color);
     visor.set_polygon(&PackedVector2Array::from(&[
-        Vector2::new(3.0, -47.0),
-        Vector2::new(14.0, -44.0),
-        Vector2::new(5.0, -42.0),
+        Vector2::new(4.5, -5.5),
+        Vector2::new(15.0, -2.5),
+        Vector2::new(6.5, -1.0),
     ]));
     parent.add_child(&visor);
 }

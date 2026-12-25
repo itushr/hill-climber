@@ -56,6 +56,13 @@ pub struct VehiclePhysics {
     pub head_sensor_radius: f32,
     pub spawn_clearance_y: f32,
 
+    // Driver ragdoll physical proportions (relative to chassis / driver_anchor)
+    pub driver_anchor: Vector2,
+    pub driver_head_offset: Vector2,
+    pub driver_head_radius: f32,
+    pub driver_torso_radius: f32,
+    pub driver_torso_height: f32,
+
     // Suspension
     pub suspension_mount_y: f32,
     pub suspension_travel: f32,
@@ -101,9 +108,15 @@ impl Default for VehiclePhysics {
             rear_wheel_offset: Vector2::new(-54.0, 26.0),
             front_wheel_offset: Vector2::new(54.0, 26.0),
             center_of_mass: Vector2::new(-3.0, 10.0),
-            head_sensor_offset: Vector2::new(-5.0, -34.0),
-            head_sensor_radius: 13.0,
+            head_sensor_offset: Vector2::new(-4.0, -27.5),
+            head_sensor_radius: 9.5,
             spawn_clearance_y: 62.0,
+
+            driver_anchor: Vector2::new(-4.0, -10.5),
+            driver_head_offset: Vector2::new(0.0, -13.0),
+            driver_head_radius: 7.2,
+            driver_torso_radius: 5.5,
+            driver_torso_height: 16.0,
 
             suspension_mount_y: 18.0,
             suspension_travel: 42.0,
@@ -152,6 +165,8 @@ pub struct VehicleDrawing {
     pub preview_scale: f32,
     pub preview_offset: Vector2,
     pub build_chassis_visuals: fn(&mut Node2D, Color),
+    pub build_driver_torso_visuals: fn(&mut Node2D, Color),
+    pub build_driver_head_visuals: fn(&mut Node2D, Color),
 }
 
 impl Default for VehicleDrawing {
@@ -167,6 +182,8 @@ impl Default for VehicleDrawing {
             preview_scale: 0.86,
             preview_offset: Vector2::new(0.0, 2.0),
             build_chassis_visuals: buggy::build_chassis_visuals,
+            build_driver_torso_visuals: buggy::build_driver_torso_visuals,
+            build_driver_head_visuals: buggy::build_driver_head_visuals,
         }
     }
 }
@@ -201,9 +218,26 @@ pub fn draw_wheel_visual(parent: &mut Node2D, radius: f32, drawing: &VehicleDraw
     }
 }
 
+/// Builds the attached driver silhouette node (torso + head) positioned at `driver_anchor`.
+pub fn build_attached_driver_node(config: &VehicleConfig) -> Gd<Node2D> {
+    let mut driver = Node2D::new_alloc();
+    driver.set_name("AttachedDriver");
+    driver.set_position(config.physics.driver_anchor);
+
+    let mut torso = Node2D::new_alloc();
+    (config.drawing.build_driver_torso_visuals)(&mut torso, config.drawing.color);
+    driver.add_child(&torso);
+
+    let mut head = Node2D::new_alloc();
+    head.set_position(config.physics.driver_head_offset);
+    (config.drawing.build_driver_head_visuals)(&mut head, config.drawing.color);
+    driver.add_child(&head);
+
+    driver
+}
+
 /// Renders a static photograph-ready preview of a vehicle inside the given container node.
 pub fn build_vehicle_card_preview(parent: &mut Node2D, config: VehicleConfig, size: Vector2) {
-    // Clean matte photo paper background + dark horizon strip.
     let mut bg = Polygon2D::new_alloc();
     bg.set_color(Color::from_rgba(0.94, 0.93, 0.90, 1.0));
     bg.set_polygon(&PackedVector2Array::from(&[
@@ -234,7 +268,6 @@ pub fn build_vehicle_card_preview(parent: &mut Node2D, config: VehicleConfig, si
     ));
     rig.set_scale(Vector2::new(scale, scale));
 
-    // Struts
     for (anchor, wheel_pos) in [
         (
             config.drawing.rear_strut_anchor,
@@ -252,7 +285,6 @@ pub fn build_vehicle_card_preview(parent: &mut Node2D, config: VehicleConfig, si
         rig.add_child(&strut);
     }
 
-    // Wheels
     for wheel_pos in [
         config.physics.rear_wheel_offset,
         config.physics.front_wheel_offset,
@@ -263,10 +295,12 @@ pub fn build_vehicle_card_preview(parent: &mut Node2D, config: VehicleConfig, si
         rig.add_child(&wheel_node);
     }
 
-    // Chassis + rider silhouette
     let mut chassis_node = Node2D::new_alloc();
     (config.drawing.build_chassis_visuals)(&mut chassis_node, config.drawing.color);
     rig.add_child(&chassis_node);
+
+    let driver_node = build_attached_driver_node(&config);
+    rig.add_child(&driver_node);
 
     parent.add_child(&rig);
 }
