@@ -47,6 +47,8 @@ struct BoatRig {
     stroke_phase: f32,
     was_in_drive: bool,
     is_rowing: bool,
+    swamped_time: f32,
+    flooded: bool,
 }
 
 enum RigKind {
@@ -271,6 +273,8 @@ impl ActiveVehicle {
                     stroke_phase: 0.4,
                     was_in_drive: false,
                     is_rowing: false,
+                    swamped_time: 0.0,
+                    flooded: false,
                 })
             }
         };
@@ -379,12 +383,15 @@ impl ActiveVehicle {
         }
     }
 
-    /// Applies external aerodynamic wind force & turbulence torque (used for Helicopter over Water).
-    pub fn apply_external_wind(&mut self, force: Vector2, torque: f32) {
+    /// Applies external aerodynamic wind force, entry slap impulse, & turbulence torque.
+    pub fn apply_external_wind(&mut self, force: Vector2, impulse: Vector2, torque: f32) {
         if self.crashed {
             return;
         }
         self.chassis.apply_central_force(force);
+        if impulse != Vector2::ZERO {
+            self.chassis.apply_central_impulse_ex().impulse(impulse).done();
+        }
         self.chassis.apply_torque(torque);
     }
 
@@ -398,13 +405,19 @@ impl ActiveVehicle {
     /// Home Screen showcase step: keeps any vehicle gently settled (or bobbing cleanly on water).
     pub fn idle_step(&mut self, dt: f32, water: &WaterSystem) {
         if water.is_active() {
-            // Keep previewed vehicle floating gently on the live Home Screen ocean waves!
+            // Keep previewed vehicle floating visibly ON the live Home Screen ocean waves!
             let pos = self.chassis.get_global_position();
             let wave_y = water.sample_height(pos.x);
-            let target_y = wave_y - self.physics.spawn_clearance_y * 0.55;
+            let weight = self.physics.chassis_mass * 980.0 * self.gravity_scale;
+            let target_y = match self.physics.mode {
+                VehicleMode::Boat => wave_y - 13.5,
+                VehicleMode::Rotorcraft => wave_y - 28.0,
+                VehicleMode::Wheeled => wave_y - 36.0,
+            };
             let vel = self.chassis.get_linear_velocity();
-            let spring_y = (target_y - pos.y) * 900.0 - vel.y * 120.0;
-            self.chassis.apply_central_force(Vector2::new(-vel.x * 80.0, spring_y));
+            let spring_y = -weight + (target_y - pos.y) * 900.0 - vel.y * 140.0;
+            self.chassis
+                .apply_central_force(Vector2::new(-vel.x * 80.0, spring_y));
             let slope_angle = water.sample_slope(pos.x).atan().clamp(-0.35, 0.35);
             let angle_err = wrap_angle_delta(slope_angle - self.chassis.get_rotation());
             let omega = self.chassis.get_angular_velocity();
@@ -433,7 +446,7 @@ impl ActiveVehicle {
 
         // Apply live ocean wave buoyancy / wave strikes / sinking physics when in Water stage.
         if water.is_active() {
-            self.apply_water_interaction(water, &mut events);
+            self.apply_water_interaction(dt, water, &mut events);
         }
 
         let powering = !self.crashed && has_fuel && (input.gas || input.lift_up || input.move_right);
@@ -454,7 +467,12 @@ impl ActiveVehicle {
         events
     }
 
-    fn apply_water_interaction(&mut self, water: &WaterSystem, events: &mut VehicleStepEvents) {
+    fn apply_water_interaction(
+        &mut self,
+        dt: f32,
+        water: &WaterSystem,
+        events: &mut VehicleStepEvents,
+    ) {
         let xf = self.chassis.get_global_transform();
         let com_world = self.chassis.get_global_position();
         let vel = self.chassis.get_linear_velocity();
@@ -463,11 +481,54 @@ impl ActiveVehicle {
 
         match self.physics.mode {
             VehicleMode::Boat => {
-                // 3-point hull buoyancy (stern, mid, bow) so the boat rides and pitches over waves.
+                // Check whether water has risen above the boat's top gunwale rim!
+                let top_stern = xf * Vector2::new(-50.0, -5.0);
+                let top_mid = xf * Vector2::new(0.0, -4.0);
+                let top_bow = xf * Vector2::new(50.0, -7.0);
+
+                let mid_overtopped = top_mid.y > water.sample_height(top_mid.x) + 1.5;
+                let ends_overtopped = top_stern.y > water.sample_height(top_stern.x) + 2.0
+                    && top_bow.y > water.sample_height(top_bow.x) + 2.0;
+                let deep_overtopped = top_mid.y > water.sample_height(top_mid.x) + 9.0;
+
+                let mut boat_flooded = false;
+                if let RigKind::Boat(b) = &mut self.rig {
+                    if !b.flooded {
+                        if deep_overtopped {
+                            b.flooded = true;
+                        } else if mid_overtopped || ends_overtopped {
+                            b.swamped_time += dt;
+                            if b.swamped_time >= 0.16 {
+                                b.flooded = true;
+                            }
+                        } else {
+                            b.swamped_time = (b.swamped_time - dt * 2.0).max(0.0);
+                        }
+                    }
+                    boat_flooded = b.flooded;
+                }
+
+                if boat_flooded {
+                    // Boat has taken water over its top rim: loses buoyancy, floods, and drowns!
+                    let drag = Vector2::new(-vel.x * 34.0, -vel.y * 52.0);
+                    let weak_buoy = Vector2::new(0.0, -weight * 0.18);
+                    self.chassis.apply_central_force(drag + weak_buoy);
+                    self.chassis.apply_torque(-omega * 28_000.0);
+
+                    if !self.crashed {
+                        self.crashed = true;
+                        self.detach_driver_ragdoll();
+                        events.crashed_now = true;
+                    }
+                    return;
+                }
+
+                // 3-point hull keel buoyancy positioned along the bottom so the boat floats visibly
+                // ON TOP of the water (only the lower ~6-8px keel dips beneath the waterline).
                 let sample_offsets = [
-                    Vector2::new(-46.0, 12.0),
-                    Vector2::new(0.0, 16.0),
-                    Vector2::new(50.0, 10.0),
+                    Vector2::new(-44.0, 17.5),
+                    Vector2::new(0.0, 18.5),
+                    Vector2::new(46.0, 16.5),
                 ];
                 let mut submerged_points = 0;
 
@@ -480,19 +541,20 @@ impl ActiveVehicle {
                         let arm = world_pt - com_world;
                         let pt_vel = vel + Vector2::new(-omega * arm.y, omega * arm.x);
 
-                        let buoyant_y = -(depth.min(95.0) * self.physics.boat_buoyancy_k);
-                        let vertical_damp = -pt_vel.y * 44.0;
-                        let horiz_drag = -pt_vel.x * 9.5;
-                        self.chassis.apply_force_ex(Vector2::new(horiz_drag, buoyant_y + vertical_damp))
+                        let buoyant_y = -(depth.min(80.0) * self.physics.boat_buoyancy_k);
+                        let vertical_damp = -pt_vel.y * 68.0;
+                        let horiz_drag = -pt_vel.x * 9.0;
+                        self.chassis
+                            .apply_force_ex(Vector2::new(horiz_drag, buoyant_y + vertical_damp))
                             .position(arm)
                             .done();
 
-                        // Incoming wave fronts (negative slope rising ahead) strike and push back/rock the bow!
+                        // Incoming wave fronts (negative slope rising ahead) strike and rock the bow.
                         let slope = water.sample_slope(world_pt.x);
                         if slope < -0.04 {
                             let strike = (-slope).min(0.65) * self.physics.boat_wave_strike_force;
                             self.chassis
-                                .apply_force_ex(Vector2::new(-strike, -strike * 0.25))
+                                .apply_force_ex(Vector2::new(-strike, -strike * 0.22))
                                 .position(arm)
                                 .done();
                         }
@@ -500,21 +562,11 @@ impl ActiveVehicle {
                 }
 
                 if submerged_points > 0 {
-                    // Hydrodynamic rotational damping + gentle keel righting moment (still capsizable by steep waves!).
                     let angle = self.chassis.get_rotation();
-                    self.chassis.apply_torque(-omega * 24_000.0);
+                    self.chassis.apply_torque(-omega * 26_000.0);
                     if angle.abs() < 1.35 {
-                        self.chassis.apply_torque(-angle * 48_000.0);
+                        self.chassis.apply_torque(-angle * 58_000.0);
                     }
-                }
-
-                // Capsize / head underwater check.
-                let head_world = xf * self.physics.head_sensor_offset;
-                let head_wave_y = water.sample_height(head_world.x);
-                if !self.crashed && head_world.y > head_wave_y + 10.0 {
-                    self.crashed = true;
-                    self.detach_driver_ragdoll();
-                    events.crashed_now = true;
                 }
             }
             VehicleMode::Wheeled => {

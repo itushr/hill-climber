@@ -487,7 +487,7 @@ impl TekdiGame {
 
         let clearance = if is_water {
             match self.selected_vehicle {
-                VehicleId::Boat => 14.0,
+                VehicleId::Boat => 16.0,
                 VehicleId::Helicopter => 36.0,
                 _ => 42.0,
             }
@@ -673,22 +673,22 @@ impl TekdiGame {
             self.fuel.consume(dt, drive_input.gas || drive_input.brake);
         }
 
-        let pre_pos = self
+        let (pre_pos, pre_vel) = self
             .vehicle
             .as_ref()
-            .map(|v| v.chassis_position())
-            .unwrap_or(Vector2::new(SPAWN_X, 340.0));
+            .map(|v| (v.chassis_position(), v.linear_velocity()))
+            .unwrap_or((Vector2::new(SPAWN_X, 340.0), Vector2::ZERO));
 
         if let Some(water) = self.water.as_mut() {
             water.step(dt, pre_pos.x);
         }
 
-        // Apply altitude-specific invisible-until-reached winds for Helicopter over Water.
+        // Apply hazardous altitude-specific winds for Helicopter over Water.
         if let Some(wind) = self.wind.as_mut() {
-            let (wind_force, wind_torque) = wind.step(dt, pre_pos);
-            if wind_force != Vector2::ZERO || wind_torque != 0.0 {
+            let (wind_force, wind_impulse, wind_torque) = wind.step(dt, pre_pos, pre_vel);
+            if wind_force != Vector2::ZERO || wind_impulse != Vector2::ZERO || wind_torque != 0.0 {
                 if let Some(vehicle) = self.vehicle.as_mut() {
-                    vehicle.apply_external_wind(wind_force, wind_torque);
+                    vehicle.apply_external_wind(wind_force, wind_impulse, wind_torque);
                 }
             }
         }

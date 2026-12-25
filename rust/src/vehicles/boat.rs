@@ -24,10 +24,10 @@ pub fn config() -> VehicleConfig {
             driver_torso_radius: 5.8,
             driver_torso_height: 19.0,
 
-            boat_buoyancy_k: 470.0,
-            boat_row_force: 24_500.0,
-            boat_back_force: 14_500.0,
-            boat_wave_strike_force: 6_800.0,
+            boat_buoyancy_k: 920.0,
+            boat_row_force: 26_000.0,
+            boat_back_force: 15_000.0,
+            boat_wave_strike_force: 6_400.0,
             boat_stroke_speed: 5.6,
 
             fuel_capacity: 100.0,

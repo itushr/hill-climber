@@ -92,26 +92,10 @@ pub fn build_backdrop(layer: &mut CanvasLayer) {
     sun.set_polygon(&disc_points(Vector2::new(910.0, 126.0), 46.0, 26));
     decor.add_child(&sun);
 
-    // Subtle distant sea swell silhouette.
-    let mut far_sea = Polygon2D::new_alloc();
-    far_sea.set_color(Color::from_rgba(0.64, 0.72, 0.78, 0.42));
-    far_sea.set_polygon(&PackedVector2Array::from(&[
-        Vector2::new(-100.0, 900.0),
-        Vector2::new(-100.0, 445.0),
-        Vector2::new(240.0, 430.0),
-        Vector2::new(560.0, 448.0),
-        Vector2::new(880.0, 428.0),
-        Vector2::new(1240.0, 446.0),
-        Vector2::new(1620.0, 430.0),
-        Vector2::new(2200.0, 442.0),
-        Vector2::new(2200.0, 900.0),
-    ]));
-    decor.add_child(&far_sea);
-
     layer.add_child(&decor);
 }
 
-/// Miniature photograph preview showing coastal sky, sun, and bold rolling black ocean waves.
+/// Miniature photograph preview showing coastal sky, sun, and single-layered bluish ocean waves.
 pub fn build_card_preview(parent: &mut Node2D, size: Vector2) {
     let mut sky = Polygon2D::new_alloc();
     sky.set_color(Color::from_rgba(0.84, 0.89, 0.92, 1.0));
@@ -132,34 +116,19 @@ pub fn build_card_preview(parent: &mut Node2D, size: Vector2) {
     ));
     parent.add_child(&sun);
 
-    // Distant hazy wave swell.
-    let mut back_wave = Polygon2D::new_alloc();
-    back_wave.set_color(Color::from_rgba(0.56, 0.65, 0.72, 0.62));
-    back_wave.set_polygon(&PackedVector2Array::from(&[
+    // Single-layered bluish ocean waves matching the live water color.
+    let mut wave = Polygon2D::new_alloc();
+    wave.set_color(Color::from_rgba(0.49, 0.58, 0.65, 1.0));
+    wave.set_polygon(&PackedVector2Array::from(&[
         Vector2::new(0.0, size.y),
-        Vector2::new(0.0, size.y * 0.60),
-        Vector2::new(size.x * 0.20, size.y * 0.50),
-        Vector2::new(size.x * 0.42, size.y * 0.62),
-        Vector2::new(size.x * 0.66, size.y * 0.48),
-        Vector2::new(size.x * 0.88, size.y * 0.60),
-        Vector2::new(size.x, size.y * 0.54),
+        Vector2::new(0.0, size.y * 0.72),
+        Vector2::new(size.x * 0.16, size.y * 0.58),
+        Vector2::new(size.x * 0.34, size.y * 0.74),
+        Vector2::new(size.x * 0.52, size.y * 0.54),
+        Vector2::new(size.x * 0.72, size.y * 0.72),
+        Vector2::new(size.x * 0.88, size.y * 0.58),
+        Vector2::new(size.x, size.y * 0.68),
         Vector2::new(size.x, size.y),
     ]));
-    parent.add_child(&back_wave);
-
-    // Foreground pure-black crashing ocean waves.
-    let mut front_wave = Polygon2D::new_alloc();
-    front_wave.set_color(Color::BLACK);
-    front_wave.set_polygon(&PackedVector2Array::from(&[
-        Vector2::new(0.0, size.y),
-        Vector2::new(0.0, size.y * 0.74),
-        Vector2::new(size.x * 0.14, size.y * 0.60),
-        Vector2::new(size.x * 0.28, size.y * 0.76),
-        Vector2::new(size.x * 0.46, size.y * 0.54),
-        Vector2::new(size.x * 0.62, size.y * 0.74),
-        Vector2::new(size.x * 0.80, size.y * 0.58),
-        Vector2::new(size.x, size.y * 0.72),
-        Vector2::new(size.x, size.y),
-    ]));
-    parent.add_child(&front_wave);
+    parent.add_child(&wave);
 }
