@@ -99,7 +99,8 @@ pub fn build_chassis_visuals(parent: &mut Node2D, color: Color) {
     parent.add_child(&steering_wheel);
 }
 
-/// Compact driver torso & arm proportioned cleanly inside the buggy roll cage.
+/// Full seated driver silhouette (torso, arm reaching steering wheel, and bent legs + boots
+/// tucked inside the buggy cabin while seated, fully visible when detached).
 /// Origin is `driver_anchor` (`(-4.0, -10.5)` in chassis space).
 pub fn build_driver_torso_visuals(parent: &mut Node2D, color: Color) {
     let mut torso = Polygon2D::new_alloc();
@@ -111,6 +112,29 @@ pub fn build_driver_torso_visuals(parent: &mut Node2D, color: Color) {
         Vector2::new(6.5, 7.5),
     ]));
     parent.add_child(&torso);
+
+    // Seated legs (thigh -> knee -> shin -> boot), hidden inside cabin until detached.
+    let mut leg_back = Line2D::new_alloc();
+    leg_back.set_default_color(color);
+    leg_back.set_width(5.2);
+    leg_back.set_points(&PackedVector2Array::from(&[
+        Vector2::new(-1.0, 6.5),
+        Vector2::new(11.5, 9.0),
+        Vector2::new(16.0, 19.0),
+        Vector2::new(21.0, 19.0),
+    ]));
+    parent.add_child(&leg_back);
+
+    let mut leg_front = Line2D::new_alloc();
+    leg_front.set_default_color(color);
+    leg_front.set_width(5.4);
+    leg_front.set_points(&PackedVector2Array::from(&[
+        Vector2::new(2.0, 6.5),
+        Vector2::new(14.5, 8.5),
+        Vector2::new(19.5, 18.5),
+        Vector2::new(24.5, 18.5),
+    ]));
+    parent.add_child(&leg_front);
 
     let mut arm = Line2D::new_alloc();
     arm.set_default_color(color);

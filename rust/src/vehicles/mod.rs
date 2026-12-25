@@ -143,7 +143,6 @@ pub struct VehiclePhysics {
     pub boat_buoyancy_k: f32,
     pub boat_row_force: f32,
     pub boat_back_force: f32,
-    pub boat_wave_strike_force: f32,
     pub boat_stroke_speed: f32,
 
     // Fuel
@@ -211,7 +210,6 @@ impl Default for VehiclePhysics {
             boat_buoyancy_k: 440.0,
             boat_row_force: 22_000.0,
             boat_back_force: 13_500.0,
-            boat_wave_strike_force: 6_200.0,
             boat_stroke_speed: 5.4,
 
             fuel_capacity: 100.0,
@@ -348,15 +346,18 @@ pub fn build_vehicle_card_preview(parent: &mut Node2D, config: VehicleConfig, si
     parent.add_child(&bg);
 
     let ground_y = size.y * 0.78;
-    let mut ground = Polygon2D::new_alloc();
-    ground.set_color(Color::BLACK);
-    ground.set_polygon(&PackedVector2Array::from(&[
-        Vector2::new(0.0, ground_y),
-        Vector2::new(size.x, ground_y),
-        Vector2::new(size.x, size.y),
-        Vector2::new(0.0, size.y),
-    ]));
-    parent.add_child(&ground);
+    let is_boat = config.physics.mode == VehicleMode::Boat;
+    if !is_boat {
+        let mut ground = Polygon2D::new_alloc();
+        ground.set_color(Color::BLACK);
+        ground.set_polygon(&PackedVector2Array::from(&[
+            Vector2::new(0.0, ground_y),
+            Vector2::new(size.x, ground_y),
+            Vector2::new(size.x, size.y),
+            Vector2::new(0.0, size.y),
+        ]));
+        parent.add_child(&ground);
+    }
 
     let mut rig = Node2D::new_alloc();
     let scale = config.drawing.preview_scale;
@@ -426,7 +427,7 @@ pub fn build_vehicle_card_preview(parent: &mut Node2D, config: VehicleConfig, si
             rig.add_child(&tail_rotor);
         }
         VehicleMode::Boat => {
-            let hull_bottom = 18.0;
+            let hull_bottom = 14.0;
             rig.set_position(Vector2::new(
                 size.x * 0.5 + config.drawing.preview_offset.x,
                 ground_y - hull_bottom * scale + config.drawing.preview_offset.y,
@@ -446,6 +447,25 @@ pub fn build_vehicle_card_preview(parent: &mut Node2D, config: VehicleConfig, si
     rig.add_child(&driver_node);
 
     parent.add_child(&rig);
+
+    // For Boat preview, draw smooth bluish ocean water across the bottom instead of black ground.
+    if is_boat {
+        let samples = 28usize;
+        let mut water_pts = Vec::with_capacity(samples + 3);
+        water_pts.push(Vector2::new(0.0, size.y));
+        for i in 0..=samples {
+            let frac = (i as f32) / (samples as f32);
+            let x = frac * size.x;
+            let wave_y = ground_y + (frac * TAU * 1.75 + 0.4).sin() * 3.8;
+            water_pts.push(Vector2::new(x, wave_y));
+        }
+        water_pts.push(Vector2::new(size.x, size.y));
+
+        let mut water = Polygon2D::new_alloc();
+        water.set_color(Color::from_rgba(0.49, 0.58, 0.65, 0.90));
+        water.set_polygon(&PackedVector2Array::from(water_pts.as_slice()));
+        parent.add_child(&water);
+    }
 }
 
 pub fn circle_points(center: Vector2, radius: f32, segments: usize) -> PackedVector2Array {

@@ -174,7 +174,9 @@ fn build_chassis_visuals(parent: &mut Node2D, color: Color) {
     }
 }
 
-/// Compact pilot torso & arm reaching the cyclic stick (`driver_anchor = (16.0, 0.0)`).
+/// Full seated pilot silhouette (torso, arm gripping cyclic stick, and bent legs + boots
+/// tucked inside the lower cockpit cabin while seated, fully visible when detached).
+/// Origin is `driver_anchor = (16.0, 0.0)`.
 fn build_driver_torso_visuals(parent: &mut Node2D, color: Color) {
     let mut torso = Polygon2D::new_alloc();
     torso.set_color(color);
@@ -185,6 +187,29 @@ fn build_driver_torso_visuals(parent: &mut Node2D, color: Color) {
         Vector2::new(5.5, 7.0),
     ]));
     parent.add_child(&torso);
+
+    // Seated pilot legs tucked inside the lower cockpit hull, fully visible when ejected.
+    let mut leg_back = Line2D::new_alloc();
+    leg_back.set_default_color(color);
+    leg_back.set_width(4.8);
+    leg_back.set_points(&PackedVector2Array::from(&[
+        Vector2::new(-1.0, 6.0),
+        Vector2::new(9.5, 8.0),
+        Vector2::new(12.5, 16.0),
+        Vector2::new(17.0, 16.0),
+    ]));
+    parent.add_child(&leg_back);
+
+    let mut leg_front = Line2D::new_alloc();
+    leg_front.set_default_color(color);
+    leg_front.set_width(5.0);
+    leg_front.set_points(&PackedVector2Array::from(&[
+        Vector2::new(2.0, 6.0),
+        Vector2::new(12.0, 7.5),
+        Vector2::new(15.5, 15.5),
+        Vector2::new(20.0, 15.5),
+    ]));
+    parent.add_child(&leg_front);
 
     let mut arm = Line2D::new_alloc();
     arm.set_default_color(color);

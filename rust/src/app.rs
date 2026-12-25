@@ -332,9 +332,14 @@ impl TekdiGame {
 
     #[func]
     pub fn get_first_wind_height(&self) -> f32 {
+        let water_y = self
+            .water
+            .as_ref()
+            .map(|w| w.sample_height(SPAWN_X))
+            .unwrap_or(340.0);
         self.wind
             .as_ref()
-            .map(|w| w.first_band_height())
+            .map(|w| w.first_band_height(water_y))
             .unwrap_or(0.0)
     }
 
@@ -683,9 +688,16 @@ impl TekdiGame {
             water.step(dt, pre_pos.x);
         }
 
-        // Apply hazardous altitude-specific winds for Helicopter over Water.
+        let current_water_y = self
+            .water
+            .as_ref()
+            .map(|w| w.sample_height(pre_pos.x))
+            .unwrap_or(340.0);
+
+        // Apply hazardous water-relative altitude winds for Helicopter over Water.
         if let Some(wind) = self.wind.as_mut() {
-            let (wind_force, wind_impulse, wind_torque) = wind.step(dt, pre_pos, pre_vel);
+            let (wind_force, wind_impulse, wind_torque) =
+                wind.step(dt, pre_pos, pre_vel, current_water_y);
             if wind_force != Vector2::ZERO || wind_impulse != Vector2::ZERO || wind_torque != 0.0 {
                 if let Some(vehicle) = self.vehicle.as_mut() {
                     vehicle.apply_external_wind(wind_force, wind_impulse, wind_torque);

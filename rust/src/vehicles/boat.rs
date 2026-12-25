@@ -25,10 +25,9 @@ pub fn config() -> VehicleConfig {
             driver_torso_height: 19.0,
 
             boat_buoyancy_k: 920.0,
-            boat_row_force: 26_000.0,
-            boat_back_force: 15_000.0,
-            boat_wave_strike_force: 6_400.0,
-            boat_stroke_speed: 5.6,
+            boat_row_force: 35_000.0,
+            boat_back_force: 16_000.0,
+            boat_stroke_speed: 6.0,
 
             fuel_capacity: 100.0,
             fuel_drain_idle: 1.2,
@@ -85,8 +84,8 @@ fn build_chassis_visuals(parent: &mut Node2D, color: Color) {
     parent.add_child(&oarlock);
 }
 
-/// Rower torso seated at `driver_anchor = (-10.0, -10.0)`.
-/// Note: in live gameplay, `BoatRig` articulates torso lean, arm, and oar dynamically.
+/// Full seated rower body at `driver_anchor = (-10.0, -10.0)` (torso + seated legs/boots
+/// tucked inside the boat hull while seated, fully visible when detached on capsize/drown).
 pub fn build_driver_torso_visuals(parent: &mut Node2D, color: Color) {
     let mut torso = Polygon2D::new_alloc();
     torso.set_color(color);
@@ -97,6 +96,29 @@ pub fn build_driver_torso_visuals(parent: &mut Node2D, color: Color) {
         Vector2::new(7.0, 6.0),
     ]));
     parent.add_child(&torso);
+
+    // Seated rower legs tucked inside the boat hull, fully visible when ejected.
+    let mut leg_back = Line2D::new_alloc();
+    leg_back.set_default_color(color);
+    leg_back.set_width(5.2);
+    leg_back.set_points(&PackedVector2Array::from(&[
+        Vector2::new(-1.0, 5.5),
+        Vector2::new(12.0, 9.5),
+        Vector2::new(20.0, 17.0),
+        Vector2::new(24.5, 15.5),
+    ]));
+    parent.add_child(&leg_back);
+
+    let mut leg_front = Line2D::new_alloc();
+    leg_front.set_default_color(color);
+    leg_front.set_width(5.4);
+    leg_front.set_points(&PackedVector2Array::from(&[
+        Vector2::new(2.5, 5.5),
+        Vector2::new(15.0, 9.0),
+        Vector2::new(23.5, 16.5),
+        Vector2::new(28.0, 15.0),
+    ]));
+    parent.add_child(&leg_front);
 }
 
 /// Rower head/cap centered at `driver_anchor + driver_head_offset`.

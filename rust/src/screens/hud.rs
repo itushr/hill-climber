@@ -1,6 +1,7 @@
 use godot::builtin::Side;
 use godot::classes::{
-    Button, CanvasLayer, ColorRect, Control, HBoxContainer, Label, Node2D, StyleBox, StyleBoxEmpty,
+    Button, CanvasLayer, ColorRect, Control, Font, FontVariation, HBoxContainer, Label, Node2D,
+    StyleBox, StyleBoxEmpty, SystemFont,
     box_container::AlignmentMode,
     control::{FocusMode, LayoutPreset, MouseFilter, SizeFlags},
     node::ProcessMode,
@@ -19,13 +20,14 @@ struct FloatingPopup {
 }
 
 /// Minimal in-game HUD:
-/// - Top-left: black-and-white fuel tank symbol + capacity bar.
-/// - Top-right: score (left of distance), distance ("xyz m"), and transparent borderless
-///   pause button (right of distance), all with crisp white text-borders.
+/// - Top-left: borderless fuel tank symbol + borderless fuel capacity meter.
+/// - Top-right: bold score, bold distance ("xyz m"), and transparent borderless pause button,
+///   all with a thin crisp white stroke.
 /// - Center-top floating `+score` popups on flips.
 pub struct GameplayHud {
     layer: Gd<CanvasLayer>,
     popup_root: Gd<Control>,
+    bold_font: Gd<Font>,
     fuel_fill: Gd<ColorRect>,
     score_label: Gd<Label>,
     distance_label: Gd<Label>,
@@ -39,33 +41,38 @@ impl GameplayHud {
         layer.set_layer(10);
         layer.set_process_mode(ProcessMode::ALWAYS);
 
-        // Top-left: black-and-white fuel tank symbol + fuel capacity progress bar.
+        let mut sys_font = SystemFont::new_gd();
+        sys_font.set_font_names(&PackedStringArray::from(&[
+            GString::from("DejaVu Sans"),
+            GString::from("Liberation Sans"),
+            GString::from("Noto Sans"),
+            GString::from("Ubuntu"),
+            GString::from("Sans"),
+            GString::from("Arial"),
+        ]));
+        sys_font.set_font_weight(800);
+        let mut bold_var = FontVariation::new_gd();
+        bold_var.set_base_font(&sys_font);
+        bold_var.set_variation_embolden(0.28);
+        let bold_font: Gd<Font> = bold_var.upcast();
+
+        // Top-left: borderless fuel tank symbol + borderless fuel progress meter (no white/black outline).
         let mut fuel_icon = Node2D::new_alloc();
         fuel_icon.set_name("FuelHudIcon");
         fuel_icon.set_position(Vector2::new(36.0, 32.0));
         fuel_icon.set_scale(Vector2::new(0.75, 0.75));
-        build_jerrycan_visual(&mut fuel_icon);
+        build_jerrycan_visual(&mut fuel_icon, false);
         layer.add_child(&fuel_icon);
 
-        let mut fuel_outer_white = ColorRect::new_alloc();
-        fuel_outer_white.set_position(Vector2::new(60.0, 20.0));
-        fuel_outer_white.set_size(Vector2::new(FUEL_BAR_WIDTH + 8.0, 24.0));
-        fuel_outer_white.set_color(Color::WHITE);
-        layer.add_child(&fuel_outer_white);
-
-        let mut fuel_border = ColorRect::new_alloc();
-        fuel_border.set_position(Vector2::new(62.0, 22.0));
-        fuel_border.set_size(Vector2::new(FUEL_BAR_WIDTH + 4.0, 20.0));
-        fuel_border.set_color(Color::BLACK);
-        layer.add_child(&fuel_border);
-
         let mut fuel_track = ColorRect::new_alloc();
+        fuel_track.set_name("FuelTrack");
         fuel_track.set_position(Vector2::new(64.0, 24.0));
         fuel_track.set_size(Vector2::new(FUEL_BAR_WIDTH, 16.0));
-        fuel_track.set_color(Color::WHITE);
+        fuel_track.set_color(Color::from_rgba(1.0, 1.0, 1.0, 0.72));
         layer.add_child(&fuel_track);
 
         let mut fuel_fill = ColorRect::new_alloc();
+        fuel_fill.set_name("FuelFill");
         fuel_fill.set_position(Vector2::new(64.0, 24.0));
         fuel_fill.set_size(Vector2::new(FUEL_BAR_WIDTH, 16.0));
         fuel_fill.set_color(Color::BLACK);
@@ -88,10 +95,11 @@ impl GameplayHud {
         score_label.set_text("0");
         score_label.set_vertical_alignment(VerticalAlignment::CENTER);
         score_label.set_v_size_flags(SizeFlags::SHRINK_CENTER);
-        score_label.add_theme_font_size_override("font_size", 25);
+        score_label.add_theme_font_override("font", &bold_font);
+        score_label.add_theme_font_size_override("font_size", 26);
         score_label.add_theme_color_override("font_color", Color::BLACK);
         score_label.add_theme_color_override("font_outline_color", Color::WHITE);
-        score_label.add_theme_constant_override("outline_size", 4);
+        score_label.add_theme_constant_override("outline_size", 2);
         top_right.add_child(&score_label);
 
         let mut distance_label = Label::new_alloc();
@@ -99,10 +107,11 @@ impl GameplayHud {
         distance_label.set_text("0 m");
         distance_label.set_vertical_alignment(VerticalAlignment::CENTER);
         distance_label.set_v_size_flags(SizeFlags::SHRINK_CENTER);
-        distance_label.add_theme_font_size_override("font_size", 25);
+        distance_label.add_theme_font_override("font", &bold_font);
+        distance_label.add_theme_font_size_override("font_size", 26);
         distance_label.add_theme_color_override("font_color", Color::BLACK);
         distance_label.add_theme_color_override("font_outline_color", Color::WHITE);
-        distance_label.add_theme_constant_override("outline_size", 4);
+        distance_label.add_theme_constant_override("outline_size", 2);
         top_right.add_child(&distance_label);
 
         let pause_btn = build_transparent_pause_button(on_pause);
@@ -122,6 +131,7 @@ impl GameplayHud {
         Self {
             layer,
             popup_root,
+            bold_font,
             fuel_fill,
             score_label,
             distance_label,
@@ -151,10 +161,11 @@ impl GameplayHud {
         lbl.set_horizontal_alignment(HorizontalAlignment::CENTER);
         lbl.set_text(&format!("+{points}"));
         lbl.set_mouse_filter(MouseFilter::IGNORE);
-        lbl.add_theme_font_size_override("font_size", 30);
+        lbl.add_theme_font_override("font", &self.bold_font);
+        lbl.add_theme_font_size_override("font_size", 32);
         lbl.add_theme_color_override("font_color", Color::BLACK);
         lbl.add_theme_color_override("font_outline_color", Color::WHITE);
-        lbl.add_theme_constant_override("outline_size", 5);
+        lbl.add_theme_constant_override("outline_size", 2);
 
         self.popup_root.add_child(&lbl);
         self.popups.push(FloatingPopup {
@@ -192,7 +203,7 @@ impl GameplayHud {
     }
 }
 
-/// Transparent, borderless pause button with crisp white-outlined black pause bars.
+/// Transparent, borderless pause button with bold black bars and a thin 1px white stroke.
 fn build_transparent_pause_button(on_pause: Callable) -> Gd<Button> {
     let mut btn = Button::new_alloc();
     btn.set_name("PauseButton");
@@ -209,18 +220,18 @@ fn build_transparent_pause_button(on_pause: Callable) -> Gd<Button> {
     btn.add_theme_stylebox_override("focus", &empty);
     btn.connect("pressed", &on_pause);
 
-    // Two vertical pause bars, each with a crisp white outline matching Score & Distance borders.
-    for x in [9.0_f32, 21.0_f32] {
+    // Bold black pause bars with thin 1px white stroke matching Score & Distance.
+    for x in [8.5_f32, 20.5_f32] {
         let mut outline = ColorRect::new_alloc();
-        outline.set_position(Vector2::new(x - 2.0, 6.0));
-        outline.set_size(Vector2::new(9.0, 24.0));
+        outline.set_position(Vector2::new(x - 1.0, 7.0));
+        outline.set_size(Vector2::new(8.0, 22.0));
         outline.set_color(Color::WHITE);
         outline.set_mouse_filter(MouseFilter::IGNORE);
         btn.add_child(&outline);
 
         let mut bar = ColorRect::new_alloc();
         bar.set_position(Vector2::new(x, 8.0));
-        bar.set_size(Vector2::new(5.0, 20.0));
+        bar.set_size(Vector2::new(6.0, 20.0));
         bar.set_color(Color::BLACK);
         bar.set_mouse_filter(MouseFilter::IGNORE);
         btn.add_child(&bar);

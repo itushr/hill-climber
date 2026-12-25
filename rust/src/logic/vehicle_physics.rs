@@ -47,6 +47,8 @@ struct BoatRig {
     stroke_phase: f32,
     was_in_drive: bool,
     is_rowing: bool,
+    airborne: bool,
+    both_ends_air_time: f32,
     swamped_time: f32,
     flooded: bool,
 }
@@ -243,25 +245,23 @@ impl ActiveVehicle {
                 })
             }
             VehicleMode::Boat => {
-                // Articulated rowing arm, oar shaft, and paddle blade attached to boat hull.
+                // Articulated rowing arm, oar shaft, and paddle blade attached to boat hull
+                // (z_index stays 0 relative to chassis so everything renders cleanly behind water when submerged).
                 let mut rower_arm = Line2D::new_alloc();
                 rower_arm.set_name("RowerArm");
                 rower_arm.set_default_color(draw.color);
                 rower_arm.set_width(4.0);
-                rower_arm.set_z_index(2);
                 chassis.add_child(&rower_arm);
 
                 let mut oar_shaft = Line2D::new_alloc();
                 oar_shaft.set_name("OarShaft");
                 oar_shaft.set_default_color(draw.color);
                 oar_shaft.set_width(3.4);
-                oar_shaft.set_z_index(3);
                 chassis.add_child(&oar_shaft);
 
                 let mut oar_blade = Polygon2D::new_alloc();
                 oar_blade.set_name("OarBlade");
                 oar_blade.set_color(draw.color);
-                oar_blade.set_z_index(3);
                 chassis.add_child(&oar_blade);
 
                 root.add_child(&chassis);
@@ -273,6 +273,8 @@ impl ActiveVehicle {
                     stroke_phase: 0.4,
                     was_in_drive: false,
                     is_rowing: false,
+                    airborne: false,
+                    both_ends_air_time: 0.0,
                     swamped_time: 0.0,
                     flooded: false,
                 })
@@ -356,7 +358,7 @@ impl ActiveVehicle {
                 w.rear_wheel.get_contact_count() == 0 && w.front_wheel.get_contact_count() == 0
             }
             RigKind::Rotor(_) => self.chassis.get_contact_count() == 0,
-            RigKind::Boat(_) => false,
+            RigKind::Boat(b) => b.airborne,
         }
     }
 
@@ -481,37 +483,47 @@ impl ActiveVehicle {
 
         match self.physics.mode {
             VehicleMode::Boat => {
-                // Check whether water has risen above the boat's top gunwale rim!
-                let top_stern = xf * Vector2::new(-50.0, -5.0);
-                let top_mid = xf * Vector2::new(0.0, -4.0);
-                let top_bow = xf * Vector2::new(50.0, -7.0);
+                // Check whether either end (front bow or back stern) or center rim dipped deeply
+                // into the water — shallow surface splashes are harmless, deep dips flood & drown!
+                let stern_end = xf * Vector2::new(-60.0, -6.0);
+                let mid_top = xf * Vector2::new(0.0, -4.0);
+                let bow_end = xf * Vector2::new(64.0, -8.0);
 
-                let mid_overtopped = top_mid.y > water.sample_height(top_mid.x) + 1.5;
-                let ends_overtopped = top_stern.y > water.sample_height(top_stern.x) + 2.0
-                    && top_bow.y > water.sample_height(top_bow.x) + 2.0;
-                let deep_overtopped = top_mid.y > water.sample_height(top_mid.x) + 9.0;
+                let stern_dip = stern_end.y - water.sample_height(stern_end.x);
+                let mid_dip = mid_top.y - water.sample_height(mid_top.x);
+                let bow_dip = bow_end.y - water.sample_height(bow_end.x);
+                let angle_cos = self.chassis.get_rotation().cos();
+
+                // Landing straight lets a flat splash rebound safely; dipping either end deeply
+                // into the water (crooked landing) or capsizing floods the boat and drowns it!
+                let capsized_in_water =
+                    angle_cos < 0.28 && (stern_dip > 0.0 || bow_dip > 0.0 || mid_dip > 0.0);
+                let bow_speared = bow_dip > 19.0 && (bow_dip - stern_dip) > 18.0;
+                let stern_speared = stern_dip > 19.0 && (stern_dip - bow_dip) > 18.0;
+                let severe_end_dip = (bow_dip > 28.0 && (bow_dip - stern_dip) > 20.0)
+                    || (stern_dip > 28.0 && (stern_dip - bow_dip) > 20.0);
 
                 let mut boat_flooded = false;
                 if let RigKind::Boat(b) = &mut self.rig {
                     if !b.flooded {
-                        if deep_overtopped {
+                        if capsized_in_water || severe_end_dip || mid_dip > 42.0 {
                             b.flooded = true;
-                        } else if mid_overtopped || ends_overtopped {
+                        } else if bow_speared || stern_speared {
                             b.swamped_time += dt;
-                            if b.swamped_time >= 0.16 {
+                            if b.swamped_time >= 0.08 {
                                 b.flooded = true;
                             }
                         } else {
-                            b.swamped_time = (b.swamped_time - dt * 2.0).max(0.0);
+                            b.swamped_time = (b.swamped_time - dt * 3.0).max(0.0);
                         }
                     }
                     boat_flooded = b.flooded;
                 }
 
                 if boat_flooded {
-                    // Boat has taken water over its top rim: loses buoyancy, floods, and drowns!
+                    // Boat took on water from a deep end dip: loses buoyancy, sinks, and drowns.
                     let drag = Vector2::new(-vel.x * 34.0, -vel.y * 52.0);
-                    let weak_buoy = Vector2::new(0.0, -weight * 0.18);
+                    let weak_buoy = Vector2::new(0.0, -weight * 0.16);
                     self.chassis.apply_central_force(drag + weak_buoy);
                     self.chassis.apply_torque(-omega * 28_000.0);
 
@@ -523,8 +535,8 @@ impl ActiveVehicle {
                     return;
                 }
 
-                // 3-point hull keel buoyancy positioned along the bottom so the boat floats visibly
-                // ON TOP of the water (only the lower ~6-8px keel dips beneath the waterline).
+                // 3-point keel buoyancy so the boat floats cleanly on the water and launches
+                // smoothly into the air when riding fast over wave crests!
                 let sample_offsets = [
                     Vector2::new(-44.0, 17.5),
                     Vector2::new(0.0, 18.5),
@@ -541,32 +553,63 @@ impl ActiveVehicle {
                         let arm = world_pt - com_world;
                         let pt_vel = vel + Vector2::new(-omega * arm.y, omega * arm.x);
 
-                        let buoyant_y = -(depth.min(80.0) * self.physics.boat_buoyancy_k);
-                        let vertical_damp = -pt_vel.y * 68.0;
-                        let horiz_drag = -pt_vel.x * 9.0;
+                        let buoyant_y = -(depth.min(90.0) * self.physics.boat_buoyancy_k);
+                        // Asymmetric vertical water damping: strong splash absorption on downward
+                        // entry (so straight landings rebound cleanly), very light resistance when
+                        // rising so wave crests launch the boat cleanly into the air!
+                        let vertical_damp = if pt_vel.y > 0.0 {
+                            -pt_vel.y * 58.0
+                        } else {
+                            -pt_vel.y * 6.0
+                        };
+                        let horiz_drag = -pt_vel.x * 3.2;
                         self.chassis
                             .apply_force_ex(Vector2::new(horiz_drag, buoyant_y + vertical_damp))
                             .position(arm)
                             .done();
 
-                        // Incoming wave fronts (negative slope rising ahead) strike and rock the bow.
+                        // Rising wave faces act as natural launch ramps at speed!
                         let slope = water.sample_slope(world_pt.x);
-                        if slope < -0.04 {
-                            let strike = (-slope).min(0.65) * self.physics.boat_wave_strike_force;
+                        if slope < -0.05 && vel.x > 100.0 {
+                            let speed_ratio = ((vel.x - 100.0) / 210.0).clamp(0.0, 2.0);
+                            let launch_lift = (-slope).min(0.60) * 30_000.0 * speed_ratio;
                             self.chassis
-                                .apply_force_ex(Vector2::new(-strike, -strike * 0.22))
-                                .position(arm)
-                                .done();
+                                .apply_central_force(Vector2::new(0.0, -launch_lift));
                         }
                     }
                 }
 
-                if submerged_points > 0 {
-                    let angle = self.chassis.get_rotation();
-                    self.chassis.apply_torque(-omega * 26_000.0);
-                    if angle.abs() < 1.35 {
-                        self.chassis.apply_torque(-angle * 58_000.0);
+                let is_air = submerged_points == 0;
+                let stern_keel = xf * Vector2::new(-50.0, 16.0);
+                let bow_keel = xf * Vector2::new(54.0, 14.0);
+                let both_ends_in_air = is_air
+                    && stern_keel.y < water.sample_height(stern_keel.x)
+                    && bow_keel.y < water.sample_height(bow_keel.x);
+
+                if let RigKind::Boat(b) = &mut self.rig {
+                    b.airborne = is_air;
+                    if both_ends_in_air {
+                        b.both_ends_air_time += dt;
+                    } else {
+                        b.both_ends_air_time = 0.0;
                     }
+                }
+
+                if !is_air {
+                    // On water: gentle stability ONLY when landing somewhat straight; crooked
+                    // landings are not auto-saved so a dipping end plunges deep and floods.
+                    self.chassis.set_angular_damp(1.45);
+                    let wave_angle = water.sample_slope(com_world.x).atan().clamp(-0.55, 0.55);
+                    let angle_err = wrap_angle_delta(wave_angle - self.chassis.get_rotation());
+                    if angle_err.abs() <= 0.38 {
+                        self.chassis
+                            .apply_torque(angle_err * 42_000.0 - omega * 16_000.0);
+                    } else {
+                        self.chassis.apply_torque(-omega * 9_000.0);
+                    }
+                } else {
+                    // In air: low angular damping so smooth flipping & brake-leveling feel crisp.
+                    self.chassis.set_angular_damp(0.28);
                 }
             }
             VehicleMode::Wheeled => {
@@ -670,21 +713,80 @@ impl ActiveVehicle {
             return;
         }
 
+        let (boat_airborne, both_ends_air_time) = match &self.rig {
+            RigKind::Boat(b) => (b.airborne, b.both_ends_air_time),
+            _ => (false, 0.0),
+        };
+
+        // Track full 360-degree flips while airborne over waves.
+        let angle = self.chassis.get_rotation();
+        let angle_delta = wrap_angle_delta(angle - self.prev_chassis_angle);
+        self.prev_chassis_angle = angle;
+
+        if boat_airborne {
+            self.airborne_time += dt;
+            self.air_rotation_accum += angle_delta;
+
+            while self.air_rotation_accum <= -TAU * 0.85 {
+                self.air_rotation_accum += TAU;
+                self.total_backflips += 1;
+                events.flips_completed_now += 1;
+            }
+            while self.air_rotation_accum >= TAU * 0.85 {
+                self.air_rotation_accum -= TAU;
+                self.total_frontflips += 1;
+                events.flips_completed_now += 1;
+            }
+
+            // Skill-based air balance:
+            // - Pressing Brake (`A`/`Left`/`S`/`Down`) levels the bow down for a straight landing.
+            // - Auto nose-up flip ONLY begins once BOTH front & back ends have been in air for > 1.0s,
+            //   with rotation velocity directly proportional to the boat's speed!
+            let omega = self.chassis.get_angular_velocity();
+            let speed = self.chassis.get_linear_velocity().length();
+            let braking_air = input.brake || input.move_left || input.descend;
+            if braking_air {
+                let target_omega = 4.2_f32;
+                let err = target_omega - omega;
+                if err > 0.0 {
+                    let torque = (err * 280_000.0).min(650_000.0);
+                    self.chassis.apply_torque(torque);
+                }
+            } else if both_ends_air_time > 1.0 {
+                // Rotation velocity directly proportional to boat velocity (`speed * 0.012`).
+                let target_omega = -(speed * 0.012).min(8.5);
+                let err = target_omega - omega;
+                if err < 0.0 {
+                    let torque = (err * 210_000.0).max(-520_000.0);
+                    self.chassis.apply_torque(torque);
+                }
+            } else {
+                // Short hops (< 1s with both ends airborne): gently calm spin without auto-flipping.
+                self.chassis.apply_torque(-omega * 9_000.0);
+            }
+            self.was_airborne = true;
+            return;
+        } else {
+            if self.was_airborne {
+                events.landed_now = true;
+            }
+            self.airborne_time = 0.0;
+            self.air_rotation_accum = 0.0;
+            self.was_airborne = false;
+        }
+
         let pos = self.chassis.get_global_position();
         let wave_y = water.sample_height(pos.x);
-        // Only propel when hull/oar can actually reach the water surface.
         if pos.y + 38.0 >= wave_y && stroke_power.abs() > 0.01 {
-            let angle = self.chassis.get_rotation();
-            let forward_dir = Vector2::new(angle.cos(), angle.sin() * 0.35).normalized();
+            let forward_dir = Vector2::new(angle.cos(), angle.sin() * 0.30).normalized();
             let thrust = if stroke_power > 0.0 {
-                self.physics.boat_row_force * (0.35 + 0.65 * stroke_power)
+                self.physics.boat_row_force * (0.45 + 0.55 * stroke_power)
             } else {
                 self.physics.boat_back_force * stroke_power
             };
             self.chassis.apply_central_force(forward_dir * thrust);
-            // Subtle realistic bow lift during power stroke so the boat climbs over incoming crests.
             if stroke_power > 0.0 {
-                self.chassis.apply_torque(-16_000.0 * stroke_power);
+                self.chassis.apply_torque(-12_000.0 * stroke_power);
             }
         }
     }
@@ -794,9 +896,16 @@ impl ActiveVehicle {
 
             self.chassis.apply_central_force(roof_up * lift_force);
 
+            // Attitude-coupled cyclic control:
+            // Holding accelerator (`D`/`Right`/`W`) while wind has tilted the helicopter steeply
+            // pushes along its tilted rotor axis & pitches further forward, which can drive you
+            // straight into the water unless you momentarily ease off the accelerator to recover!
+            let accelerating = input.lift_up || input.move_right;
             let target_pitch = if input.move_right {
+                // Forward cyclic thrust aligned with fuselage nose so steep downward tilt dives!
+                let nose_dir = Vector2::new(angle.cos(), angle.sin());
                 self.chassis
-                    .apply_central_force(Vector2::new(self.physics.rotor_forward_force, 0.0));
+                    .apply_central_force(nose_dir * self.physics.rotor_forward_force);
                 self.physics.rotor_max_pitch
             } else if input.move_left {
                 self.chassis
@@ -806,9 +915,18 @@ impl ActiveVehicle {
                 0.0
             };
 
+            // Releasing accelerator gives stronger passive self-righting recovery; holding gas
+            // while tossed by wind weakens stabilization so you must feather throttle in gusts!
+            let stab_scale = if accelerating && angle.abs() > 0.38 {
+                0.35
+            } else if !accelerating {
+                1.25
+            } else {
+                0.85
+            };
             let pitch_err = wrap_angle_delta(target_pitch - angle);
             let stabilize_torque =
-                pitch_err * self.physics.rotor_stabilize_gain - omega * 42_000.0;
+                pitch_err * (self.physics.rotor_stabilize_gain * stab_scale) - omega * 38_000.0;
             self.chassis.apply_torque(stabilize_torque);
         } else {
             let pitch_err = wrap_angle_delta(-angle);
@@ -844,9 +962,11 @@ impl ActiveVehicle {
         ragdoll_mat.set_friction(0.92);
         ragdoll_mat.set_bounce(0.02);
 
+        // Keep z_index = 0 relative to `self.root` so the detached driver stays at the exact
+        // same z-index as the vehicle (never rendering above the water layer).
         let mut ragdoll_root = Node2D::new_alloc();
         ragdoll_root.set_name("DetachedDriverRagdoll");
-        ragdoll_root.set_z_index(3);
+        ragdoll_root.set_z_index(0);
         self.root.add_child(&ragdoll_root);
 
         let mut torso = RigidBody2D::new_alloc();
@@ -872,6 +992,18 @@ impl ActiveVehicle {
 
         let mut torso_vis = Node2D::new_alloc();
         (self.drawing.build_driver_torso_visuals)(&mut torso_vis, self.drawing.color);
+        if self.physics.mode == VehicleMode::Boat {
+            // Add relaxed arms on the detached rower torso (since `RowerArm` stays on the boat).
+            let mut ragdoll_arm = Line2D::new_alloc();
+            ragdoll_arm.set_default_color(self.drawing.color);
+            ragdoll_arm.set_width(3.8);
+            ragdoll_arm.set_points(&PackedVector2Array::from(&[
+                Vector2::new(2.0, -9.0),
+                Vector2::new(11.0, -4.0),
+                Vector2::new(17.5, -7.0),
+            ]));
+            torso_vis.add_child(&ragdoll_arm);
+        }
         torso.add_child(&torso_vis);
         ragdoll_root.add_child(&torso);
 

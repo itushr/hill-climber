@@ -148,7 +148,7 @@ fn spawn_fuel_can(parent: &mut Node2D, pos: Vector2) -> FuelPickup {
 
     let mut icon = Node2D::new_alloc();
     icon.set_name("FuelTankVisual");
-    build_jerrycan_visual(&mut icon);
+    build_jerrycan_visual(&mut icon, true);
     area.add_child(&icon);
 
     parent.add_child(&area);
@@ -156,7 +156,8 @@ fn spawn_fuel_can(parent: &mut Node2D, pos: Vector2) -> FuelPickup {
 }
 
 /// Builds a black-and-white jerrycan fuel tank shape used by both world pickups and HUD.
-pub fn build_jerrycan_visual(parent: &mut Node2D) {
+/// Pass `with_outer_outline = false` for the borderless HUD icon.
+pub fn build_jerrycan_visual(parent: &mut Node2D, with_outer_outline: bool) {
     let body_pts = PackedVector2Array::from(&[
         Vector2::new(-12.0, 17.0),
         Vector2::new(12.0, 17.0),
@@ -184,13 +185,14 @@ pub fn build_jerrycan_visual(parent: &mut Node2D) {
     ]));
     parent.add_child(&spout);
 
-    // Crisp white border outline.
-    let mut outline = Line2D::new_alloc();
-    outline.set_default_color(Color::WHITE);
-    outline.set_width(1.8);
-    outline.set_closed(true);
-    outline.set_points(&body_pts);
-    parent.add_child(&outline);
+    if with_outer_outline {
+        let mut outline = Line2D::new_alloc();
+        outline.set_default_color(Color::WHITE);
+        outline.set_width(1.8);
+        outline.set_closed(true);
+        outline.set_points(&body_pts);
+        parent.add_child(&outline);
+    }
 
     // White hollow carry handle slot near top-right.
     let mut handle = Polygon2D::new_alloc();
