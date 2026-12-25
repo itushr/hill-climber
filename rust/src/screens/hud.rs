@@ -1,6 +1,6 @@
 use godot::builtin::Side;
 use godot::classes::{
-    Button, CanvasLayer, ColorRect, Control, HBoxContainer, Label, Node2D, StyleBox, StyleBoxFlat,
+    Button, CanvasLayer, ColorRect, Control, HBoxContainer, Label, Node2D, StyleBox, StyleBoxEmpty,
     box_container::AlignmentMode,
     control::{FocusMode, LayoutPreset, MouseFilter, SizeFlags},
     node::ProcessMode,
@@ -20,7 +20,8 @@ struct FloatingPopup {
 
 /// Minimal in-game HUD:
 /// - Top-left: black-and-white fuel tank symbol + capacity bar.
-/// - Top-right: score (left of distance), distance ("xyz m"), and pause button (right of distance).
+/// - Top-right: score (left of distance), distance ("xyz m"), and transparent borderless
+///   pause button (right of distance), all with crisp white text-borders.
 /// - Center-top floating `+score` popups on flips.
 pub struct GameplayHud {
     layer: Gd<CanvasLayer>,
@@ -64,13 +65,13 @@ impl GameplayHud {
         fuel_fill.set_color(Color::BLACK);
         layer.add_child(&fuel_fill);
 
-        // Top-right row: [Score]   [Distance]   [Pause Button]
+        // Top-right row: [Score]   [Distance]   [Transparent Pause Button]
         let mut top_right = HBoxContainer::new_alloc();
         top_right.set_name("TopRightBar");
         top_right.set_anchors_preset(LayoutPreset::TOP_RIGHT);
-        top_right.set_offset(Side::LEFT, -390.0);
+        top_right.set_offset(Side::LEFT, -420.0);
         top_right.set_offset(Side::TOP, 14.0);
-        top_right.set_offset(Side::RIGHT, -20.0);
+        top_right.set_offset(Side::RIGHT, -18.0);
         top_right.set_offset(Side::BOTTOM, 58.0);
         top_right.set_alignment(AlignmentMode::END);
         top_right.add_theme_constant_override("separation", 22);
@@ -81,8 +82,10 @@ impl GameplayHud {
         score_label.set_text("0");
         score_label.set_vertical_alignment(VerticalAlignment::CENTER);
         score_label.set_v_size_flags(SizeFlags::SHRINK_CENTER);
-        score_label.add_theme_font_size_override("font_size", 24);
+        score_label.add_theme_font_size_override("font_size", 25);
         score_label.add_theme_color_override("font_color", Color::BLACK);
+        score_label.add_theme_color_override("font_outline_color", Color::WHITE);
+        score_label.add_theme_constant_override("outline_size", 4);
         top_right.add_child(&score_label);
 
         let mut distance_label = Label::new_alloc();
@@ -90,11 +93,13 @@ impl GameplayHud {
         distance_label.set_text("0 m");
         distance_label.set_vertical_alignment(VerticalAlignment::CENTER);
         distance_label.set_v_size_flags(SizeFlags::SHRINK_CENTER);
-        distance_label.add_theme_font_size_override("font_size", 24);
+        distance_label.add_theme_font_size_override("font_size", 25);
         distance_label.add_theme_color_override("font_color", Color::BLACK);
+        distance_label.add_theme_color_override("font_outline_color", Color::WHITE);
+        distance_label.add_theme_constant_override("outline_size", 4);
         top_right.add_child(&distance_label);
 
-        let pause_btn = build_pause_button(on_pause);
+        let pause_btn = build_transparent_pause_button(on_pause);
         top_right.add_child(&pause_btn);
 
         layer.add_child(&top_right);
@@ -181,60 +186,39 @@ impl GameplayHud {
     }
 }
 
-fn build_pause_button(on_pause: Callable) -> Gd<Button> {
+/// Transparent, borderless pause button with crisp white-outlined black pause bars.
+fn build_transparent_pause_button(on_pause: Callable) -> Gd<Button> {
     let mut btn = Button::new_alloc();
     btn.set_name("PauseButton");
     btn.set_text("");
-    btn.set_custom_minimum_size(Vector2::new(40.0, 40.0));
+    btn.set_flat(true);
+    btn.set_custom_minimum_size(Vector2::new(36.0, 36.0));
     btn.set_v_size_flags(SizeFlags::SHRINK_CENTER);
     btn.set_focus_mode(FocusMode::NONE);
 
-    let mut normal = StyleBoxFlat::new_gd();
-    normal.set_bg_color(Color::WHITE);
-    normal.set_border_color(Color::BLACK);
-    normal.set_border_width(Side::LEFT, 2);
-    normal.set_border_width(Side::TOP, 2);
-    normal.set_border_width(Side::RIGHT, 2);
-    normal.set_border_width(Side::BOTTOM, 4);
-    normal.set_corner_radius_all(5);
-
-    let mut hover = StyleBoxFlat::new_gd();
-    hover.set_bg_color(Color::from_rgba(0.90, 0.89, 0.86, 1.0));
-    hover.set_border_color(Color::BLACK);
-    hover.set_border_width(Side::LEFT, 2);
-    hover.set_border_width(Side::TOP, 2);
-    hover.set_border_width(Side::RIGHT, 2);
-    hover.set_border_width(Side::BOTTOM, 4);
-    hover.set_corner_radius_all(5);
-
-    let mut pressed = StyleBoxFlat::new_gd();
-    pressed.set_bg_color(Color::from_rgba(0.80, 0.79, 0.76, 1.0));
-    pressed.set_border_color(Color::BLACK);
-    pressed.set_border_width(Side::LEFT, 2);
-    pressed.set_border_width(Side::TOP, 3);
-    pressed.set_border_width(Side::RIGHT, 2);
-    pressed.set_border_width(Side::BOTTOM, 2);
-    pressed.set_corner_radius_all(5);
-
-    btn.add_theme_stylebox_override("normal", &normal.upcast::<StyleBox>());
-    btn.add_theme_stylebox_override("hover", &hover.upcast::<StyleBox>());
-    btn.add_theme_stylebox_override("pressed", &pressed.upcast::<StyleBox>());
+    let empty = StyleBoxEmpty::new_gd().upcast::<StyleBox>();
+    btn.add_theme_stylebox_override("normal", &empty);
+    btn.add_theme_stylebox_override("hover", &empty);
+    btn.add_theme_stylebox_override("pressed", &empty);
+    btn.add_theme_stylebox_override("focus", &empty);
     btn.connect("pressed", &on_pause);
 
-    // Two crisp vertical pause bars centered inside the button.
-    let mut left_bar = ColorRect::new_alloc();
-    left_bar.set_position(Vector2::new(13.0, 10.0));
-    left_bar.set_size(Vector2::new(4.5, 18.0));
-    left_bar.set_color(Color::BLACK);
-    left_bar.set_mouse_filter(MouseFilter::IGNORE);
-    btn.add_child(&left_bar);
+    // Two vertical pause bars, each with a crisp white outline matching Score & Distance borders.
+    for x in [9.0_f32, 21.0_f32] {
+        let mut outline = ColorRect::new_alloc();
+        outline.set_position(Vector2::new(x - 2.0, 6.0));
+        outline.set_size(Vector2::new(9.0, 24.0));
+        outline.set_color(Color::WHITE);
+        outline.set_mouse_filter(MouseFilter::IGNORE);
+        btn.add_child(&outline);
 
-    let mut right_bar = ColorRect::new_alloc();
-    right_bar.set_position(Vector2::new(22.5, 10.0));
-    right_bar.set_size(Vector2::new(4.5, 18.0));
-    right_bar.set_color(Color::BLACK);
-    right_bar.set_mouse_filter(MouseFilter::IGNORE);
-    btn.add_child(&right_bar);
+        let mut bar = ColorRect::new_alloc();
+        bar.set_position(Vector2::new(x, 8.0));
+        bar.set_size(Vector2::new(5.0, 20.0));
+        bar.set_color(Color::BLACK);
+        bar.set_mouse_filter(MouseFilter::IGNORE);
+        btn.add_child(&bar);
+    }
 
     btn
 }
