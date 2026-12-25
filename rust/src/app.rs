@@ -526,6 +526,7 @@ impl TekdiGame {
                         &mut world_root,
                         SPAWN_X,
                         scene_cfg.physics.sample_height,
+                        scene_cfg.physics.sample_ceiling,
                     );
                 }
             }
@@ -823,6 +824,7 @@ impl TekdiGame {
                     &mut world_root,
                     chassis_pos.x,
                     scene_cfg.physics.sample_height,
+                    scene_cfg.physics.sample_ceiling,
                 );
             }
         }

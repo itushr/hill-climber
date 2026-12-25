@@ -1,5 +1,10 @@
+use std::time::{SystemTime, UNIX_EPOCH};
+
 use godot::classes::{Area2D, CircleShape2D, CollisionShape2D, Line2D, Node2D, Polygon2D};
 use godot::prelude::*;
+
+const FUEL_TOP_CLEARANCE: f32 = 78.0;
+const FUEL_BOTTOM_CLEARANCE: f32 = 26.0;
 
 struct FuelPickup {
     area: Gd<Area2D>,
@@ -14,10 +19,15 @@ pub struct FuelSystem {
     current: f32,
     drain_idle: f32,
     drain_throttle: f32,
+    rng_state: u64,
 }
 
 impl FuelSystem {
     pub fn new(capacity: f32, drain_idle: f32, drain_throttle: f32, interval_px: f32) -> Self {
+        let time_seed = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos() as u64)
+            .unwrap_or(0xD1B5_4A32_D192_ED03);
         Self {
             pickups: Vec::new(),
             next_fuel_x: 3200.0,
@@ -26,6 +36,7 @@ impl FuelSystem {
             current: capacity,
             drain_idle,
             drain_throttle,
+            rng_state: time_seed ^ 0xD1B5_4A32_D192_ED03,
         }
     }
 
@@ -43,6 +54,11 @@ impl FuelSystem {
         self.drain_throttle = drain_throttle;
         self.interval_px = interval_px;
         self.next_fuel_x = 3200.0;
+        // Advance PRNG seed each run so fuel heights vary freshly between runs.
+        self.rng_state = self
+            .rng_state
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
     }
 
     pub fn clear_pickups(&mut self) {
@@ -81,8 +97,15 @@ impl FuelSystem {
         world_parent: &mut Node2D,
         focus_x: f32,
         sample_height: fn(f32) -> f32,
+        sample_ceiling: Option<fn(f32) -> f32>,
     ) {
-        self.update_pickups_with_surface(world_parent, focus_x, |x| sample_height(x), false);
+        self.update_pickups_inner(
+            world_parent,
+            focus_x,
+            |x| sample_height(x),
+            sample_ceiling,
+            false,
+        );
     }
 
     pub fn update_pickups_with_surface<F>(
@@ -94,9 +117,30 @@ impl FuelSystem {
     ) where
         F: Fn(f32) -> f32,
     {
+        self.update_pickups_inner(world_parent, focus_x, surface_y, None, bob_on_surface);
+    }
+
+    fn update_pickups_inner<F>(
+        &mut self,
+        world_parent: &mut Node2D,
+        focus_x: f32,
+        surface_y: F,
+        sample_ceiling: Option<fn(f32) -> f32>,
+        bob_on_surface: bool,
+    ) where
+        F: Fn(f32) -> f32,
+    {
         while self.next_fuel_x < focus_x + 3200.0 {
             let fx = self.next_fuel_x;
-            let fy = surface_y(fx) - 26.0;
+            let bottom_y = surface_y(fx) - FUEL_BOTTOM_CLEARANCE;
+            let fy = if let Some(ceiling_fn) = sample_ceiling {
+                // In overhead-obstacle stages, spawn fuel randomly at any height between the
+                // floor and a safe clearance below the top obstacle.
+                let top_y = (ceiling_fn(fx) + FUEL_TOP_CLEARANCE).min(bottom_y);
+                top_y + self.next_f32() * (bottom_y - top_y)
+            } else {
+                bottom_y
+            };
             let pickup = spawn_fuel_can(world_parent, Vector2::new(fx, fy));
             self.pickups.push(pickup);
             self.next_fuel_x += self.interval_px;
@@ -129,6 +173,15 @@ impl FuelSystem {
         if collected {
             self.current = self.capacity;
         }
+    }
+
+    fn next_f32(&mut self) -> f32 {
+        self.rng_state = self
+            .rng_state
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1);
+        let bits = ((self.rng_state >> 40) as u32) & 0x00FF_FFFF;
+        (bits as f32) / (0x0100_0000 as f32)
     }
 }
 
