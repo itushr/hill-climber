@@ -13,6 +13,7 @@ pub fn config() -> SceneConfig {
             terrain_bounce: 0.04,
             fuel_interval_px: 8400.0,
             sample_height,
+            ..ScenePhysics::default()
         },
         drawing: SceneDrawing {
             build_backdrop,

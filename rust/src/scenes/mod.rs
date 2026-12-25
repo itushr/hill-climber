@@ -1,3 +1,4 @@
+pub mod cavern;
 pub mod countryside;
 pub mod mars;
 
@@ -10,10 +11,11 @@ use godot::prelude::*;
 pub enum SceneId {
     Countryside,
     Mars,
+    Cavern,
 }
 
 impl SceneId {
-    pub const ALL: &'static [SceneId] = &[SceneId::Countryside, SceneId::Mars];
+    pub const ALL: &'static [SceneId] = &[SceneId::Countryside, SceneId::Mars, SceneId::Cavern];
 
     pub fn next(self) -> Self {
         let idx = Self::ALL.iter().position(|&id| id == self).unwrap_or(0);
@@ -29,6 +31,7 @@ impl SceneId {
         match self {
             SceneId::Countryside => countryside::config(),
             SceneId::Mars => mars::config(),
+            SceneId::Cavern => cavern::config(),
         }
     }
 }
@@ -50,6 +53,8 @@ pub struct ScenePhysics {
     pub terrain_bounce: f32,
     pub fuel_interval_px: f32,
     pub sample_height: fn(f32) -> f32,
+    /// Optional overhead ceiling/obstacle surface Y at world X (smaller Y = higher on screen).
+    pub sample_ceiling: Option<fn(f32) -> f32>,
 }
 
 impl Default for ScenePhysics {
@@ -60,6 +65,7 @@ impl Default for ScenePhysics {
             terrain_bounce: 0.0,
             fuel_interval_px: 7600.0,
             sample_height: countryside::sample_height,
+            sample_ceiling: None,
         }
     }
 }

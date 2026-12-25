@@ -8,15 +8,17 @@ use crate::scenes::SceneConfig;
 pub const CHUNK_WIDTH: f32 = 1400.0;
 const POINT_STEP: f32 = 28.0;
 const CHUNK_BOTTOM_DEPTH: f32 = 1600.0;
+const CHUNK_TOP_HEIGHT: f32 = 1600.0;
 const KEEP_AHEAD_CHUNKS: i32 = 3;
 const KEEP_BEHIND_CHUNKS: i32 = 2;
 
-/// Streams procedural terrain chunks using the active scene's physics and drawing configs.
+/// Streams procedural terrain chunks (floor and optional overhead ceiling/obstacles)
+/// using the active scene's physics and drawing configs.
 pub struct TerrainBuilder {
     root: Gd<Node2D>,
     material: Gd<PhysicsMaterial>,
     scene: SceneConfig,
-    chunks: BTreeMap<i32, Gd<StaticBody2D>>,
+    chunks: BTreeMap<i32, Gd<Node2D>>,
 }
 
 impl TerrainBuilder {
@@ -84,30 +86,58 @@ impl TerrainBuilder {
         self.update_around(0.0);
     }
 
-    fn build_chunk(&self, chunk_index: i32) -> Gd<StaticBody2D> {
+    fn build_chunk(&self, chunk_index: i32) -> Gd<Node2D> {
+        let mut container = Node2D::new_alloc();
+        container.set_name(&format!("TerrainChunk_{chunk_index}"));
+
         let start_x = chunk_index as f32 * CHUNK_WIDTH;
         let steps = (CHUNK_WIDTH / POINT_STEP).round() as i32;
 
-        let mut points = Vec::with_capacity((steps as usize) + 4);
+        // --- Floor terrain ---
+        let mut floor_pts = Vec::with_capacity((steps as usize) + 4);
         let mut max_y = f32::MIN;
-
         for i in 0..=steps {
             let x = start_x + (i as f32) * POINT_STEP;
             let y = (self.scene.physics.sample_height)(x);
             if y > max_y {
                 max_y = y;
             }
-            points.push(Vector2::new(x, y));
+            floor_pts.push(Vector2::new(x, y));
+        }
+        let bottom_y = max_y + CHUNK_BOTTOM_DEPTH;
+        floor_pts.push(Vector2::new(start_x + CHUNK_WIDTH, bottom_y));
+        floor_pts.push(Vector2::new(start_x, bottom_y));
+        let floor_body = self.make_static_polygon("Floor", &floor_pts);
+        container.add_child(&floor_body);
+
+        // --- Optional overhead ceiling / upper obstacles ---
+        if let Some(sample_ceiling) = self.scene.physics.sample_ceiling {
+            let mut ceil_pts = Vec::with_capacity((steps as usize) + 4);
+            let mut min_y = f32::MAX;
+            for i in 0..=steps {
+                let x = start_x + (i as f32) * POINT_STEP;
+                let y = sample_ceiling(x);
+                if y < min_y {
+                    min_y = y;
+                }
+                ceil_pts.push(Vector2::new(x, y));
+            }
+            let top_y = min_y - CHUNK_TOP_HEIGHT;
+            // Close polygon cleanly above the ceiling line (CCW/CW consistent with Godot).
+            ceil_pts.push(Vector2::new(start_x + CHUNK_WIDTH, top_y));
+            ceil_pts.push(Vector2::new(start_x, top_y));
+            let ceil_body = self.make_static_polygon("Ceiling", &ceil_pts);
+            container.add_child(&ceil_body);
         }
 
-        let bottom_y = max_y + CHUNK_BOTTOM_DEPTH;
-        points.push(Vector2::new(start_x + CHUNK_WIDTH, bottom_y));
-        points.push(Vector2::new(start_x, bottom_y));
+        container
+    }
 
-        let packed = PackedVector2Array::from(points.as_slice());
+    fn make_static_polygon(&self, name: &str, points: &[Vector2]) -> Gd<StaticBody2D> {
+        let packed = PackedVector2Array::from(points);
 
         let mut body = StaticBody2D::new_alloc();
-        body.set_name(&format!("TerrainChunk_{chunk_index}"));
+        body.set_name(name);
         body.set_collision_layer(1);
         body.set_collision_mask(0);
         body.set_physics_material_override(&self.material);
