@@ -1,19 +1,27 @@
 pub mod bike;
 pub mod buggy;
+pub mod helicopter;
 
 use std::f32::consts::TAU;
 
 use godot::classes::{Line2D, Node2D, Polygon2D};
 use godot::prelude::*;
 
+use crate::scenes::SceneId;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum VehicleId {
     Buggy,
     Bike,
+    Helicopter,
 }
 
 impl VehicleId {
-    pub const ALL: &'static [VehicleId] = &[VehicleId::Buggy, VehicleId::Bike];
+    pub const ALL: &'static [VehicleId] = &[
+        VehicleId::Buggy,
+        VehicleId::Bike,
+        VehicleId::Helicopter,
+    ];
 
     pub fn next(self) -> Self {
         let idx = Self::ALL.iter().position(|&id| id == self).unwrap_or(0);
@@ -29,8 +37,27 @@ impl VehicleId {
         match self {
             VehicleId::Buggy => buggy::config(),
             VehicleId::Bike => bike::config(),
+            VehicleId::Helicopter => helicopter::config(),
         }
     }
+
+    /// Returns whether this vehicle is allowed to play in the given scene.
+    pub fn is_allowed_in(self, scene: SceneId) -> bool {
+        match self.config().physics.required_scene {
+            Some(only_scene) => scene == only_scene,
+            None => true,
+        }
+    }
+
+    pub fn required_scene(self) -> Option<SceneId> {
+        self.config().physics.required_scene
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VehicleMode {
+    Wheeled,
+    Rotorcraft,
 }
 
 /// Complete vehicle definition split into physics behavior and visual drawing properties.
@@ -45,6 +72,11 @@ pub struct VehicleConfig {
 /// Individual vehicles start from `VehiclePhysics::default()` and override only what differs.
 #[derive(Clone, Copy)]
 pub struct VehiclePhysics {
+    pub mode: VehicleMode,
+    /// When `Some(scene)`, this vehicle may only be played in that specific scene
+    /// and all other scenes are locked while this vehicle is selected.
+    pub required_scene: Option<SceneId>,
+
     // Mass & geometry
     pub chassis_mass: f32,
     pub wheel_mass: f32,
@@ -63,14 +95,14 @@ pub struct VehiclePhysics {
     pub driver_torso_radius: f32,
     pub driver_torso_height: f32,
 
-    // Suspension
+    // Suspension (wheeled mode)
     pub suspension_mount_y: f32,
     pub suspension_travel: f32,
     pub spring_rest_length: f32,
     pub spring_stiffness: f32,
     pub spring_damping: f32,
 
-    // Powertrain & braking
+    // Powertrain & braking (wheeled mode)
     pub drive_torque: f32,
     pub rear_drive_bias: f32,
     pub front_drive_bias: f32,
@@ -82,13 +114,21 @@ pub struct VehiclePhysics {
     pub tire_friction: f32,
     pub tire_bounce: f32,
 
-    // Pitch & natural mid-air rotation
+    // Pitch & natural mid-air rotation (wheeled mode)
     pub air_pitch_gain: f32,
     pub air_pitch_max_torque: f32,
     pub max_air_omega: f32,
     pub ground_pitch_assist: f32,
     pub angular_damp_ground: f32,
     pub angular_damp_air: f32,
+
+    // Flight physics (rotorcraft mode)
+    pub rotor_lift_force: f32,
+    pub rotor_forward_force: f32,
+    pub rotor_brake_force: f32,
+    pub rotor_max_pitch: f32,
+    pub rotor_stabilize_gain: f32,
+    pub rotor_linear_damp: f32,
 
     // Fuel
     pub fuel_capacity: f32,
@@ -102,6 +142,9 @@ pub struct VehiclePhysics {
 impl Default for VehiclePhysics {
     fn default() -> Self {
         Self {
+            mode: VehicleMode::Wheeled,
+            required_scene: None,
+
             chassis_mass: 24.0,
             wheel_mass: 3.5,
             wheel_radius: 24.0,
@@ -142,6 +185,13 @@ impl Default for VehiclePhysics {
             angular_damp_ground: 1.15,
             angular_damp_air: 0.38,
 
+            rotor_lift_force: 28_500.0,
+            rotor_forward_force: 10_500.0,
+            rotor_brake_force: 8_500.0,
+            rotor_max_pitch: 0.28,
+            rotor_stabilize_gain: 260_000.0,
+            rotor_linear_damp: 0.85,
+
             fuel_capacity: 100.0,
             fuel_drain_idle: 1.6,
             fuel_drain_throttle: 3.8,
@@ -162,6 +212,10 @@ pub struct VehicleDrawing {
     pub wheel_spokes: usize,
     pub tire_width: f32,
     pub hub_radius: f32,
+    pub main_rotor_anchor: Vector2,
+    pub main_rotor_span: f32,
+    pub tail_rotor_anchor: Vector2,
+    pub tail_rotor_radius: f32,
     pub preview_scale: f32,
     pub preview_offset: Vector2,
     pub build_chassis_visuals: fn(&mut Node2D, Color),
@@ -179,6 +233,10 @@ impl Default for VehicleDrawing {
             wheel_spokes: 5,
             tire_width: 7.8,
             hub_radius: 6.0,
+            main_rotor_anchor: Vector2::new(2.0, -34.0),
+            main_rotor_span: 78.0,
+            tail_rotor_anchor: Vector2::new(-78.0, -14.0),
+            tail_rotor_radius: 13.0,
             preview_scale: 0.86,
             preview_offset: Vector2::new(0.0, 2.0),
             build_chassis_visuals: buggy::build_chassis_visuals,
@@ -216,6 +274,25 @@ pub fn draw_wheel_visual(parent: &mut Node2D, radius: f32, drawing: &VehicleDraw
         spoke.set_points(&PackedVector2Array::from(&[Vector2::ZERO, outer]));
         parent.add_child(&spoke);
     }
+}
+
+/// Draws a tail rotor cross silhouette centered at local origin.
+pub fn draw_tail_rotor_visual(parent: &mut Node2D, radius: f32, color: Color) {
+    for (a, b) in [
+        (Vector2::new(-radius, 0.0), Vector2::new(radius, 0.0)),
+        (Vector2::new(0.0, -radius), Vector2::new(0.0, radius)),
+    ] {
+        let mut blade = Line2D::new_alloc();
+        blade.set_default_color(color);
+        blade.set_width(3.0);
+        blade.set_points(&PackedVector2Array::from(&[a, b]));
+        parent.add_child(&blade);
+    }
+
+    let mut hub = Polygon2D::new_alloc();
+    hub.set_color(color);
+    hub.set_polygon(&circle_points(Vector2::ZERO, 3.2, 10));
+    parent.add_child(&hub);
 }
 
 /// Builds the attached driver silhouette node (torso + head) positioned at `driver_anchor`.
@@ -260,39 +337,74 @@ pub fn build_vehicle_card_preview(parent: &mut Node2D, config: VehicleConfig, si
     parent.add_child(&ground);
 
     let mut rig = Node2D::new_alloc();
-    let wheel_bottom = config.physics.rear_wheel_offset.y + config.physics.wheel_radius;
     let scale = config.drawing.preview_scale;
-    rig.set_position(Vector2::new(
-        size.x * 0.5 + config.drawing.preview_offset.x,
-        ground_y - wheel_bottom * scale + config.drawing.preview_offset.y,
-    ));
-    rig.set_scale(Vector2::new(scale, scale));
 
-    for (anchor, wheel_pos) in [
-        (
-            config.drawing.rear_strut_anchor,
-            config.physics.rear_wheel_offset,
-        ),
-        (
-            config.drawing.front_strut_anchor,
-            config.physics.front_wheel_offset,
-        ),
-    ] {
-        let mut strut = Line2D::new_alloc();
-        strut.set_default_color(config.drawing.color);
-        strut.set_width(config.drawing.strut_width);
-        strut.set_points(&PackedVector2Array::from(&[anchor, wheel_pos]));
-        rig.add_child(&strut);
-    }
+    match config.physics.mode {
+        VehicleMode::Wheeled => {
+            let wheel_bottom = config.physics.rear_wheel_offset.y + config.physics.wheel_radius;
+            rig.set_position(Vector2::new(
+                size.x * 0.5 + config.drawing.preview_offset.x,
+                ground_y - wheel_bottom * scale + config.drawing.preview_offset.y,
+            ));
+            rig.set_scale(Vector2::new(scale, scale));
 
-    for wheel_pos in [
-        config.physics.rear_wheel_offset,
-        config.physics.front_wheel_offset,
-    ] {
-        let mut wheel_node = Node2D::new_alloc();
-        wheel_node.set_position(wheel_pos);
-        draw_wheel_visual(&mut wheel_node, config.physics.wheel_radius, &config.drawing);
-        rig.add_child(&wheel_node);
+            for (anchor, wheel_pos) in [
+                (
+                    config.drawing.rear_strut_anchor,
+                    config.physics.rear_wheel_offset,
+                ),
+                (
+                    config.drawing.front_strut_anchor,
+                    config.physics.front_wheel_offset,
+                ),
+            ] {
+                let mut strut = Line2D::new_alloc();
+                strut.set_default_color(config.drawing.color);
+                strut.set_width(config.drawing.strut_width);
+                strut.set_points(&PackedVector2Array::from(&[anchor, wheel_pos]));
+                rig.add_child(&strut);
+            }
+
+            for wheel_pos in [
+                config.physics.rear_wheel_offset,
+                config.physics.front_wheel_offset,
+            ] {
+                let mut wheel_node = Node2D::new_alloc();
+                wheel_node.set_position(wheel_pos);
+                draw_wheel_visual(&mut wheel_node, config.physics.wheel_radius, &config.drawing);
+                rig.add_child(&wheel_node);
+            }
+        }
+        VehicleMode::Rotorcraft => {
+            // Landing skids bottom sits at y = +32.0 in helicopter local space.
+            let skid_bottom = 32.0;
+            rig.set_position(Vector2::new(
+                size.x * 0.5 + config.drawing.preview_offset.x,
+                ground_y - skid_bottom * scale + config.drawing.preview_offset.y,
+            ));
+            rig.set_scale(Vector2::new(scale, scale));
+
+            // Static main rotor blade across the top mast.
+            let span = config.drawing.main_rotor_span;
+            let anchor = config.drawing.main_rotor_anchor;
+            let mut blade = Line2D::new_alloc();
+            blade.set_default_color(config.drawing.color);
+            blade.set_width(4.5);
+            blade.set_points(&PackedVector2Array::from(&[
+                anchor + Vector2::new(-span, 0.0),
+                anchor + Vector2::new(span, 0.0),
+            ]));
+            rig.add_child(&blade);
+
+            let mut tail_rotor = Node2D::new_alloc();
+            tail_rotor.set_position(config.drawing.tail_rotor_anchor);
+            draw_tail_rotor_visual(
+                &mut tail_rotor,
+                config.drawing.tail_rotor_radius,
+                config.drawing.color,
+            );
+            rig.add_child(&tail_rotor);
+        }
     }
 
     let mut chassis_node = Node2D::new_alloc();

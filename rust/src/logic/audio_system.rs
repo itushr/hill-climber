@@ -7,10 +7,13 @@ use godot::classes::{
 };
 use godot::prelude::*;
 
+use crate::vehicles::VehicleId;
+
 const SAMPLE_RATE: i32 = 44_100;
 
 /// Synthesizes and manages procedural game audio:
-/// - Dynamic looping engine/acceleration sound (pitch & volume track RPM and throttle)
+/// - Dynamic looping engine/acceleration sound (Buggy & Bike)
+/// - Dynamic looping rhythmic rotor sound (Helicopter)
 /// - Dynamic looping brake/tire friction sound
 /// - Bright chime when a flip `+score` popup appears
 /// - Two-stage mechanical camera shutter sound on Game Over
@@ -18,6 +21,7 @@ pub struct AudioSystem {
     shutter_player: Gd<AudioStreamPlayer>,
     flip_player: Gd<AudioStreamPlayer>,
     engine_player: Gd<AudioStreamPlayer>,
+    rotor_player: Gd<AudioStreamPlayer>,
     brake_player: Gd<AudioStreamPlayer>,
     smoothed_rpm: f32,
     smoothed_brake: f32,
@@ -45,6 +49,13 @@ impl AudioSystem {
         engine_player.set_stream(&synthesize_engine_loop().upcast::<AudioStream>());
         parent.add_child(&engine_player);
 
+        let mut rotor_player = AudioStreamPlayer::new_alloc();
+        rotor_player.set_name("RotorAudioPlayer");
+        rotor_player.set_process_mode(ProcessMode::ALWAYS);
+        rotor_player.set_volume_db(-24.0);
+        rotor_player.set_stream(&synthesize_rotor_loop().upcast::<AudioStream>());
+        parent.add_child(&rotor_player);
+
         let mut brake_player = AudioStreamPlayer::new_alloc();
         brake_player.set_name("BrakeAudioPlayer");
         brake_player.set_process_mode(ProcessMode::ALWAYS);
@@ -56,6 +67,7 @@ impl AudioSystem {
             shutter_player,
             flip_player,
             engine_player,
+            rotor_player,
             brake_player,
             smoothed_rpm: 0.0,
             smoothed_brake: 0.0,
@@ -78,12 +90,14 @@ impl AudioSystem {
         if self.engine_player.is_playing() {
             self.engine_player.stop();
         }
+        if self.rotor_player.is_playing() {
+            self.rotor_player.stop();
+        }
         if self.brake_player.is_playing() {
             self.brake_player.stop();
         }
     }
 
-    /// Updates continuous engine acceleration and braking audio smoothly each physics frame.
     #[allow(clippy::too_many_arguments)]
     pub fn update_drive_audio(
         &mut self,
@@ -95,10 +109,49 @@ impl AudioSystem {
         airborne: bool,
         forward_speed: f32,
         wheel_speed_ratio: f32,
-        is_bike: bool,
+        vehicle_id: VehicleId,
     ) {
+        if vehicle_id == VehicleId::Helicopter {
+            if self.engine_player.is_playing() {
+                self.engine_player.stop();
+            }
+            if self.brake_player.is_playing() {
+                self.brake_player.stop();
+            }
+
+            if crashed || !has_fuel {
+                self.smoothed_rpm = (self.smoothed_rpm - dt * 1.8).max(0.0);
+                if self.smoothed_rpm <= 0.02 {
+                    if self.rotor_player.is_playing() {
+                        self.rotor_player.stop();
+                    }
+                } else {
+                    self.rotor_player
+                        .set_volume_db(-26.0 + self.smoothed_rpm * 14.0);
+                    self.rotor_player
+                        .set_pitch_scale(0.55 + self.smoothed_rpm * 0.65);
+                }
+            } else {
+                if !self.rotor_player.is_playing() {
+                    self.rotor_player.play();
+                }
+                let target = if gas { 0.92 } else { 0.42 };
+                self.smoothed_rpm += (target - self.smoothed_rpm) * (dt * 4.5).clamp(0.0, 1.0);
+                self.rotor_player
+                    .set_pitch_scale(0.78 + self.smoothed_rpm * 0.56);
+                self.rotor_player
+                    .set_volume_db(-16.0 + self.smoothed_rpm * 9.5);
+            }
+            return;
+        }
+
+        if self.rotor_player.is_playing() {
+            self.rotor_player.stop();
+        }
+
+        let is_bike = vehicle_id == VehicleId::Bike;
+
         if crashed || !has_fuel {
-            // Smoothly wind engine down when out of fuel or crashed.
             self.smoothed_rpm = (self.smoothed_rpm - dt * 2.5).max(0.0);
             if self.smoothed_rpm <= 0.02 {
                 if self.engine_player.is_playing() {
@@ -136,7 +189,6 @@ impl AudioSystem {
             self.engine_player.set_volume_db(vol_db);
         }
 
-        // Brake / tire scrub sound when braking while rolling forward on terrain.
         let active_braking = !crashed && brake && !airborne && forward_speed > 32.0;
         let target_brake = if active_braking {
             ((forward_speed - 32.0) / 360.0).clamp(0.2, 1.0)
@@ -165,9 +217,48 @@ impl AudioSystem {
     }
 }
 
+/// Synthesizes a seamless rhythmic helicopter rotor "whup-whup-whup" loop.
+fn synthesize_rotor_loop() -> Gd<AudioStreamWav> {
+    // 6 blade-pass pulses at 12 Hz => 0.5s seamless loop.
+    let blade_hz = 12.0_f32;
+    let total_samples = (SAMPLE_RATE as f32 * 0.5) as usize;
+    let mut bytes = Vec::with_capacity(total_samples * 2);
+
+    let mut seed: u32 = 0x3C6E_F372;
+    let mut lp_wind = 0.0_f32;
+
+    for i in 0..total_samples {
+        let t = i as f32 / SAMPLE_RATE as f32;
+        let pulse = (0.5 - 0.5 * (TAU * blade_hz * t).cos()).powf(2.2);
+
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        let white = ((seed as f32) / (u32::MAX as f32)) * 2.0 - 1.0;
+        lp_wind += (white - lp_wind) * 0.09;
+
+        // Low-frequency rotor thump + turbine hum + blade air-slice whoosh.
+        let thump = (TAU * 54.0 * t).sin() * 0.55 + (TAU * 108.0 * t).sin() * 0.25;
+        let turbine = (TAU * 220.0 * t).sin() * 0.08;
+        let sample = ((thump * (0.35 + 0.65 * pulse)) + lp_wind * (0.25 + 0.85 * pulse) + turbine)
+            .clamp(-1.0, 1.0);
+        let pcm = (sample * i16::MAX as f32) as i16;
+        bytes.extend_from_slice(&pcm.to_le_bytes());
+    }
+
+    let mut wav = AudioStreamWav::new_gd();
+    wav.set_format(Format::FORMAT_16_BITS);
+    wav.set_mix_rate(SAMPLE_RATE);
+    wav.set_stereo(false);
+    wav.set_loop_mode(LoopMode::FORWARD);
+    wav.set_loop_begin(0);
+    wav.set_loop_end(total_samples as i32);
+    wav.set_data(&PackedByteArray::from(bytes.as_slice()));
+    wav
+}
+
 /// Synthesizes a seamless looping 4-stroke internal-combustion engine waveform.
 fn synthesize_engine_loop() -> Gd<AudioStreamWav> {
-    // 24 cycles of 42 Hz => exact integer samples for a click-free seamless loop (~0.571s).
     let base_freq = 42.0_f32;
     let cycles = 24.0_f32;
     let total_samples = ((SAMPLE_RATE as f32) * (cycles / base_freq)).round() as usize;
@@ -181,7 +272,6 @@ fn synthesize_engine_loop() -> Gd<AudioStreamWav> {
         let t = i as f32 / SAMPLE_RATE as f32;
         let phase = TAU * exact_freq * t;
 
-        // Warm 4-stroke harmonic stack with subtle cylinder firing modulation.
         let firing = 0.82 + 0.18 * (phase * 0.5).sin();
         let h1 = phase.sin() * 0.50;
         let h2 = (phase * 2.0 + 0.4).sin() * 0.34;
@@ -189,10 +279,8 @@ fn synthesize_engine_loop() -> Gd<AudioStreamWav> {
         let h4 = (phase * 4.0).sin() * 0.13;
         let h6 = (phase * 6.0 + 0.7).sin() * 0.07;
 
-        // Soft saturation gives authentic exhaust growl without harsh digital clipping.
         let raw_engine = ((h1 + h2 + h3 + h4 + h6) * firing * 1.45).tanh();
 
-        // Low-pass filtered mechanical intake/exhaust rumble.
         seed ^= seed << 13;
         seed ^= seed >> 17;
         seed ^= seed << 5;
@@ -224,7 +312,6 @@ fn synthesize_brake_loop() -> Gd<AudioStreamWav> {
     let mut lp1 = 0.0_f32;
     let mut lp2 = 0.0_f32;
 
-    // Precompute crossfade-friendly gritty band-pass friction noise + subtle disc resonance.
     let mut raw = vec![0.0_f32; total_samples];
     for (i, slot) in raw.iter_mut().enumerate() {
         let t = i as f32 / SAMPLE_RATE as f32;
@@ -233,18 +320,15 @@ fn synthesize_brake_loop() -> Gd<AudioStreamWav> {
         seed ^= seed << 5;
         let white = ((seed as f32) / (u32::MAX as f32)) * 2.0 - 1.0;
 
-        // Band-pass gravel/tire scrub between ~350 Hz and ~2600 Hz.
         lp1 += (white - lp1) * 0.28;
         lp2 += (lp1 - lp2) * 0.04;
         let band = lp1 - lp2;
 
-        // Subtle muted disc-brake squeal texture (integer cycles across 0.45s).
         let squeal = (TAU * 1640.0 * t).sin() * 0.09 + (TAU * 2480.0 * t).sin() * 0.05;
         let mod_env = 0.85 + 0.15 * (TAU * 13.333 * t).sin();
         *slot = (band * 1.45 + squeal) * mod_env;
     }
 
-    // Short crossfade at loop boundary so the loop is seamless.
     let fade_len = 512.min(total_samples / 4);
     for i in 0..fade_len {
         let a = i as f32 / fade_len as f32;
@@ -277,7 +361,6 @@ fn synthesize_flip_chime() -> Gd<AudioStreamWav> {
     for i in 0..total_samples {
         let t = i as f32 / SAMPLE_RATE as f32;
 
-        // Note 1: E5 (659.25 Hz) crisp bell attack
         let n1 = if t < 0.14 {
             let env = (t / 0.005).min(1.0) * (-t * 22.0).exp();
             ((TAU * 659.25 * t).sin() * 0.65 + (TAU * 1318.5 * t).sin() * 0.30) * env
@@ -285,7 +368,6 @@ fn synthesize_flip_chime() -> Gd<AudioStreamWav> {
             0.0
         };
 
-        // Note 2: B5 (987.77 Hz) shimmering follow-up at 0.055s
         let t2 = t - 0.055;
         let n2 = if t2 >= 0.0 {
             let env = (t2 / 0.005).min(1.0) * (-t2 * 16.0).exp();

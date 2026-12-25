@@ -53,6 +53,7 @@ pub fn config() -> VehicleConfig {
             fuel_drain_throttle: 3.5,
 
             build_chassis_collider,
+            ..VehiclePhysics::default()
         },
         drawing: VehicleDrawing {
             rear_strut_anchor: Vector2::new(-12.0, 6.0),

@@ -6,6 +6,10 @@ use godot::prelude::*;
 pub struct DriveInput {
     pub gas: bool,
     pub brake: bool,
+    pub move_right: bool,
+    pub move_left: bool,
+    pub lift_up: bool,
+    pub descend: bool,
 }
 
 #[derive(Default)]
@@ -22,16 +26,24 @@ impl InputHandler {
 
     pub fn poll_drive(&self) -> DriveInput {
         let input = Input::singleton();
-        let gas = input.is_key_pressed(Key::D)
-            || input.is_key_pressed(Key::RIGHT)
-            || input.is_key_pressed(Key::W)
-            || input.is_key_pressed(Key::UP);
-        let brake = input.is_key_pressed(Key::A)
-            || input.is_key_pressed(Key::LEFT)
-            || input.is_key_pressed(Key::S)
-            || input.is_key_pressed(Key::DOWN);
+        let move_right = input.is_key_pressed(Key::D) || input.is_key_pressed(Key::RIGHT);
+        let move_left = input.is_key_pressed(Key::A) || input.is_key_pressed(Key::LEFT);
+        let lift_up = input.is_key_pressed(Key::W)
+            || input.is_key_pressed(Key::UP)
+            || input.is_key_pressed(Key::SPACE);
+        let descend = input.is_key_pressed(Key::S) || input.is_key_pressed(Key::DOWN);
 
-        DriveInput { gas, brake }
+        let gas = move_right || input.is_key_pressed(Key::W) || input.is_key_pressed(Key::UP);
+        let brake = move_left || descend;
+
+        DriveInput {
+            gas,
+            brake,
+            move_right,
+            move_left,
+            lift_up,
+            descend,
+        }
     }
 
     pub fn just_pressed_restart(&mut self, allow_space: bool) -> bool {

@@ -9,7 +9,8 @@ use godot::prelude::*;
 
 use crate::logic::input_handler::DriveInput;
 use crate::vehicles::{
-    VehicleConfig, VehicleDrawing, VehiclePhysics, build_attached_driver_node, draw_wheel_visual,
+    VehicleConfig, VehicleDrawing, VehicleMode, VehiclePhysics, build_attached_driver_node,
+    draw_tail_rotor_visual, draw_wheel_visual,
 };
 
 /// Time (seconds) to smoothly ramp air-pitch authority in after leaving the ground
@@ -23,16 +24,32 @@ pub struct VehicleStepEvents {
     pub landed_now: bool,
 }
 
+struct WheeledRig {
+    rear_wheel: Gd<RigidBody2D>,
+    front_wheel: Gd<RigidBody2D>,
+    rear_strut: Gd<Line2D>,
+    front_strut: Gd<Line2D>,
+}
+
+struct RotorRig {
+    main_blade: Gd<Line2D>,
+    tail_rotor: Gd<Node2D>,
+    rotor_phase: f32,
+    rotor_spin_rate: f32,
+}
+
+enum RigKind {
+    Wheeled(WheeledRig),
+    Rotor(RotorRig),
+}
+
 pub struct ActiveVehicle {
     root: Gd<Node2D>,
     chassis: Gd<RigidBody2D>,
-    rear_wheel: Gd<RigidBody2D>,
-    front_wheel: Gd<RigidBody2D>,
+    rig: RigKind,
     head_sensor: Gd<Area2D>,
     attached_driver: Gd<Node2D>,
     detached_torso: Option<Gd<RigidBody2D>>,
-    rear_strut: Gd<Line2D>,
-    front_strut: Gd<Line2D>,
     physics: VehiclePhysics,
     drawing: VehicleDrawing,
     gravity_scale: f32,
@@ -60,27 +77,39 @@ impl ActiveVehicle {
         root.set_z_index(2);
         parent.add_child(&root);
 
-        let mut tire_material = PhysicsMaterial::new_gd();
-        tire_material.set_friction(phys.tire_friction);
-        tire_material.set_bounce(phys.tire_bounce);
-
         let mut chassis_material = PhysicsMaterial::new_gd();
-        chassis_material.set_friction(0.45);
-        chassis_material.set_bounce(0.05);
+        chassis_material.set_friction(if phys.mode == VehicleMode::Rotorcraft {
+            0.70
+        } else {
+            0.45
+        });
+        chassis_material.set_bounce(0.03);
 
-        // --- Chassis ---
+        // --- Chassis / Fuselage ---
         let mut chassis = RigidBody2D::new_alloc();
         chassis.set_name("Chassis");
         chassis.set_position(spawn_pos);
         chassis.set_mass(phys.chassis_mass);
         chassis.set_gravity_scale(gravity_scale);
-        chassis.set_angular_damp(phys.angular_damp_ground);
-        chassis.set_linear_damp(0.04);
+        chassis.set_angular_damp(if phys.mode == VehicleMode::Rotorcraft {
+            2.2
+        } else {
+            phys.angular_damp_ground
+        });
+        chassis.set_linear_damp(if phys.mode == VehicleMode::Rotorcraft {
+            phys.rotor_linear_damp
+        } else {
+            0.04
+        });
         chassis.set_center_of_mass_mode(CenterOfMassMode::CUSTOM);
         chassis.set_center_of_mass(phys.center_of_mass);
         chassis.set_physics_material_override(&chassis_material);
         chassis.set_collision_layer(2);
         chassis.set_collision_mask(1);
+        if phys.mode == VehicleMode::Rotorcraft {
+            chassis.set_contact_monitor(true);
+            chassis.set_max_contacts_reported(4);
+        }
 
         let mut chassis_collider = CollisionPolygon2D::new_alloc();
         chassis_collider.set_polygon(&(phys.build_chassis_collider)());
@@ -91,11 +120,10 @@ impl ActiveVehicle {
         (draw.build_chassis_visuals)(&mut chassis_visuals, draw.color);
         chassis.add_child(&chassis_visuals);
 
-        // Attached driver silhouette (hidden and replaced by a free-falling ragdoll upon head impact).
         let attached_driver = build_attached_driver_node(&config);
         chassis.add_child(&attached_driver);
 
-        // --- Driver head crash sensor ---
+        // --- Driver head / rotor crash sensor ---
         let mut head_sensor = Area2D::new_alloc();
         head_sensor.set_name("HeadCrashSensor");
         head_sensor.set_position(phys.head_sensor_offset);
@@ -109,50 +137,100 @@ impl ActiveVehicle {
         head_sensor.add_child(&head_collider);
         chassis.add_child(&head_sensor);
 
-        root.add_child(&chassis);
+        let rig = match phys.mode {
+            VehicleMode::Wheeled => {
+                root.add_child(&chassis);
 
-        // --- Wheels ---
-        let rear_pos = spawn_pos + phys.rear_wheel_offset;
-        let front_pos = spawn_pos + phys.front_wheel_offset;
+                let mut tire_material = PhysicsMaterial::new_gd();
+                tire_material.set_friction(phys.tire_friction);
+                tire_material.set_bounce(phys.tire_bounce);
 
-        let rear_wheel =
-            Self::create_wheel("RearWheel", rear_pos, &tire_material, &phys, &draw, gravity_scale);
-        let front_wheel = Self::create_wheel(
-            "FrontWheel",
-            front_pos,
-            &tire_material,
-            &phys,
-            &draw,
-            gravity_scale,
-        );
+                let rear_pos = spawn_pos + phys.rear_wheel_offset;
+                let front_pos = spawn_pos + phys.front_wheel_offset;
 
-        root.add_child(&rear_wheel);
-        root.add_child(&front_wheel);
+                let rear_wheel = Self::create_wheel(
+                    "RearWheel",
+                    rear_pos,
+                    &tire_material,
+                    &phys,
+                    &draw,
+                    gravity_scale,
+                );
+                let front_wheel = Self::create_wheel(
+                    "FrontWheel",
+                    front_pos,
+                    &tire_material,
+                    &phys,
+                    &draw,
+                    gravity_scale,
+                );
 
-        // --- Suspension joints ---
-        Self::attach_suspension(&mut root, &chassis, &rear_wheel, phys.rear_wheel_offset, &phys);
-        Self::attach_suspension(
-            &mut root,
-            &chassis,
-            &front_wheel,
-            phys.front_wheel_offset,
-            &phys,
-        );
+                root.add_child(&rear_wheel);
+                root.add_child(&front_wheel);
 
-        // --- Dynamic suspension struts ---
-        let rear_strut = Self::create_strut("RearStrut", &mut root, &draw);
-        let front_strut = Self::create_strut("FrontStrut", &mut root, &draw);
+                Self::attach_suspension(
+                    &mut root,
+                    &chassis,
+                    &rear_wheel,
+                    phys.rear_wheel_offset,
+                    &phys,
+                );
+                Self::attach_suspension(
+                    &mut root,
+                    &chassis,
+                    &front_wheel,
+                    phys.front_wheel_offset,
+                    &phys,
+                );
+
+                let rear_strut = Self::create_strut("RearStrut", &mut root, &draw);
+                let front_strut = Self::create_strut("FrontStrut", &mut root, &draw);
+
+                RigKind::Wheeled(WheeledRig {
+                    rear_wheel,
+                    front_wheel,
+                    rear_strut,
+                    front_strut,
+                })
+            }
+            VehicleMode::Rotorcraft => {
+                // Main spinning horizontal rotor blade attached to fuselage mast.
+                let mut main_blade = Line2D::new_alloc();
+                main_blade.set_name("MainRotorBlade");
+                main_blade.set_default_color(draw.color);
+                main_blade.set_width(4.5);
+                let anchor = draw.main_rotor_anchor;
+                main_blade.set_points(&PackedVector2Array::from(&[
+                    anchor + Vector2::new(-draw.main_rotor_span, 0.0),
+                    anchor + Vector2::new(draw.main_rotor_span, 0.0),
+                ]));
+                chassis.add_child(&main_blade);
+
+                // Tail rotor attached to tail boom tip.
+                let mut tail_rotor = Node2D::new_alloc();
+                tail_rotor.set_name("TailRotor");
+                tail_rotor.set_position(draw.tail_rotor_anchor);
+                draw_tail_rotor_visual(&mut tail_rotor, draw.tail_rotor_radius, draw.color);
+                chassis.add_child(&tail_rotor);
+
+                root.add_child(&chassis);
+
+                RigKind::Rotor(RotorRig {
+                    main_blade,
+                    tail_rotor,
+                    rotor_phase: 0.0,
+                    rotor_spin_rate: 12.0,
+                })
+            }
+        };
 
         let mut vehicle = Self {
             root,
             chassis,
-            rear_wheel,
-            front_wheel,
+            rig,
             head_sensor,
             attached_driver,
             detached_torso: None,
-            rear_strut,
-            front_strut,
             physics: phys,
             drawing: draw,
             gravity_scale,
@@ -164,7 +242,7 @@ impl ActiveVehicle {
             total_backflips: 0,
             total_frontflips: 0,
         };
-        vehicle.update_strut_visuals();
+        vehicle.update_rig_visuals(0.0, false);
         vehicle
     }
 
@@ -178,7 +256,6 @@ impl ActiveVehicle {
 
     pub fn focus_position(&self) -> Vector2 {
         if let Some(torso) = self.detached_torso.as_ref() {
-            // Blend camera gently between empty vehicle and fallen driver so both stay framed.
             self.chassis
                 .get_global_position()
                 .lerp(torso.get_global_position(), 0.55)
@@ -204,22 +281,34 @@ impl ActiveVehicle {
     }
 
     pub fn is_airborne(&self) -> bool {
-        self.rear_wheel.get_contact_count() == 0 && self.front_wheel.get_contact_count() == 0
+        match &self.rig {
+            RigKind::Wheeled(w) => {
+                w.rear_wheel.get_contact_count() == 0 && w.front_wheel.get_contact_count() == 0
+            }
+            RigKind::Rotor(_) => self.chassis.get_contact_count() == 0,
+        }
     }
 
     pub fn wheel_speed_ratio(&self) -> f32 {
-        let avg_omega = 0.5
-            * (self.rear_wheel.get_angular_velocity().abs()
-                + self.front_wheel.get_angular_velocity().abs());
-        (avg_omega / self.physics.max_wheel_omega.max(1.0)).clamp(0.0, 1.0)
+        match &self.rig {
+            RigKind::Wheeled(w) => {
+                let avg_omega = 0.5
+                    * (w.rear_wheel.get_angular_velocity().abs()
+                        + w.front_wheel.get_angular_velocity().abs());
+                (avg_omega / self.physics.max_wheel_omega.max(1.0)).clamp(0.0, 1.0)
+            }
+            RigKind::Rotor(r) => (r.rotor_spin_rate / 42.0).clamp(0.0, 1.0),
+        }
     }
 
     pub fn apply_vertical_launch(&mut self, vy: f32) {
         let mut vel = self.chassis.get_linear_velocity();
         vel.y = vy;
         self.chassis.set_linear_velocity(vel);
-        self.rear_wheel.set_linear_velocity(vel);
-        self.front_wheel.set_linear_velocity(vel);
+        if let RigKind::Wheeled(w) = &mut self.rig {
+            w.rear_wheel.set_linear_velocity(vel);
+            w.front_wheel.set_linear_velocity(vel);
+        }
     }
 
     pub fn trigger_crash_for_test(&mut self) {
@@ -229,14 +318,14 @@ impl ActiveVehicle {
         }
     }
 
-    pub fn idle_step(&mut self) {
-        self.update_strut_visuals();
-        self.apply_engine_braking();
+    pub fn idle_step(&mut self, dt: f32) {
+        self.update_rig_visuals(dt, false);
+        if matches!(self.rig, RigKind::Wheeled(_)) {
+            self.apply_engine_braking();
+        }
     }
 
     pub fn physics_step(&mut self, dt: f32, input: DriveInput, has_fuel: bool) -> VehicleStepEvents {
-        self.update_strut_visuals();
-
         let mut events = VehicleStepEvents::default();
 
         if !self.crashed && self.head_sensor.has_overlapping_bodies() {
@@ -245,8 +334,31 @@ impl ActiveVehicle {
             events.crashed_now = true;
         }
 
-        let rear_grounded = self.rear_wheel.get_contact_count() > 0;
-        let front_grounded = self.front_wheel.get_contact_count() > 0;
+        let powering = !self.crashed && has_fuel && (input.gas || input.lift_up || input.move_right);
+        self.update_rig_visuals(dt, powering);
+
+        match self.physics.mode {
+            VehicleMode::Wheeled => self.step_wheeled(dt, input, has_fuel, &mut events),
+            VehicleMode::Rotorcraft => self.step_rotorcraft(input, has_fuel),
+        }
+
+        events
+    }
+
+    fn step_wheeled(
+        &mut self,
+        dt: f32,
+        input: DriveInput,
+        has_fuel: bool,
+        events: &mut VehicleStepEvents,
+    ) {
+        let (rear_grounded, front_grounded) = match &self.rig {
+            RigKind::Wheeled(w) => (
+                w.rear_wheel.get_contact_count() > 0,
+                w.front_wheel.get_contact_count() > 0,
+            ),
+            RigKind::Rotor(_) => return,
+        };
         let airborne = !rear_grounded && !front_grounded;
 
         let target_damp = if airborne {
@@ -287,15 +399,14 @@ impl ActiveVehicle {
 
         if self.crashed {
             self.apply_engine_braking();
-            return events;
+            return;
         }
 
         if airborne {
             self.apply_natural_air_pitch(input, has_fuel);
-            return events;
+            return;
         }
 
-        // Grounded driving & braking
         if input.gas && has_fuel {
             self.apply_drive_torque();
             if rear_grounded {
@@ -308,13 +419,67 @@ impl ActiveVehicle {
         } else {
             self.apply_engine_braking();
         }
-
-        events
     }
 
-    /// Detaches the driver from the chassis and spawns a free-falling, articulated
-    /// 2-body ragdoll (torso + head joined by a damped neck PinJoint2D) that inherits
-    /// the vehicle's exact velocity and tumbles realistically over the terrain.
+    /// Smooth, responsive 2D helicopter flight physics:
+    /// - `D / Right`: climb + pitch forward to fly smoothly ahead through cavern obstacles.
+    /// - `W / Up / Space`: pure vertical rotor lift.
+    /// - `S / Down`: reduce lift / descend cleanly under overhead obstacles.
+    /// - `A / Left`: pitch nose up to brake / hover / reverse cleanly.
+    fn step_rotorcraft(&mut self, input: DriveInput, has_fuel: bool) {
+        if self.crashed {
+            return;
+        }
+
+        let angle = self.chassis.get_rotation();
+        let omega = self.chassis.get_angular_velocity();
+        let roof_up = Vector2::new(angle.sin(), -angle.cos());
+
+        if has_fuel {
+            // Compute rotor lift thrust relative to gravity.
+            let weight = self.physics.chassis_mass * 980.0 * self.gravity_scale;
+            let lift_force = if input.lift_up {
+                self.physics.rotor_lift_force
+            } else if input.move_right && !input.descend {
+                // Intuitive 2-key flight: holding Right/D provides climbing lift + forward flight!
+                self.physics.rotor_lift_force * 0.94
+            } else if input.descend {
+                weight * 0.35
+            } else if input.move_left {
+                weight * 0.96
+            } else {
+                // Gentle autorotation descent when idle so player drops smoothly under low rocks.
+                weight * 0.72
+            };
+
+            self.chassis.apply_central_force(roof_up * lift_force);
+
+            // Direct horizontal cyclic thrust + matching natural nose pitch angle.
+            let target_pitch = if input.move_right {
+                self.chassis
+                    .apply_central_force(Vector2::new(self.physics.rotor_forward_force, 0.0));
+                self.physics.rotor_max_pitch
+            } else if input.move_left {
+                self.chassis
+                    .apply_central_force(Vector2::new(-self.physics.rotor_brake_force, 0.0));
+                -self.physics.rotor_max_pitch * 0.85
+            } else {
+                0.0
+            };
+
+            // Smooth PD attitude stabilizer keeps the helicopter responsive and naturally tilted.
+            let pitch_err = wrap_angle_delta(target_pitch - angle);
+            let stabilize_torque =
+                pitch_err * self.physics.rotor_stabilize_gain - omega * 42_000.0;
+            self.chassis.apply_torque(stabilize_torque);
+        } else {
+            // Out of fuel: passive gentle pitch stabilization while gliding down.
+            let pitch_err = wrap_angle_delta(-angle);
+            self.chassis
+                .apply_torque(pitch_err * 60_000.0 - omega * 18_000.0);
+        }
+    }
+
     fn detach_driver_ragdoll(&mut self) {
         self.attached_driver.set_visible(false);
 
@@ -328,12 +493,11 @@ impl ActiveVehicle {
 
         let torso_offset = torso_world_pos - self.chassis.get_global_position();
         let head_offset = head_world_pos - self.chassis.get_global_position();
-        let torso_vel =
-            chassis_vel + Vector2::new(-chassis_omega * torso_offset.y, chassis_omega * torso_offset.x);
+        let torso_vel = chassis_vel
+            + Vector2::new(-chassis_omega * torso_offset.y, chassis_omega * torso_offset.x);
         let head_vel =
             chassis_vel + Vector2::new(-chassis_omega * head_offset.y, chassis_omega * head_offset.x);
 
-        // Minimal subtle separation impulse without upward bounce so the driver falls with weight.
         let separation = Vector2::new(chassis_vel.x.signum() * 10.0, -14.0);
 
         let mut ragdoll_mat = PhysicsMaterial::new_gd();
@@ -345,7 +509,6 @@ impl ActiveVehicle {
         ragdoll_root.set_z_index(3);
         self.root.add_child(&ragdoll_root);
 
-        // --- Free-falling Torso (realistic heavy human mass) ---
         let mut torso = RigidBody2D::new_alloc();
         torso.set_name("DriverTorso");
         torso.set_position(torso_world_pos);
@@ -357,7 +520,6 @@ impl ActiveVehicle {
         torso.set_angular_damp(1.45);
         torso.set_linear_damp(0.24);
         torso.set_physics_material_override(&ragdoll_mat);
-        // Layer 16 = detached driver, Mask 1 = terrain only (never jams inside vehicle cage).
         torso.set_collision_layer(16);
         torso.set_collision_mask(1);
 
@@ -373,7 +535,6 @@ impl ActiveVehicle {
         torso.add_child(&torso_vis);
         ragdoll_root.add_child(&torso);
 
-        // --- Free-falling Head (heavy, damped, zero plastic-bottle bouncing) ---
         let mut head = RigidBody2D::new_alloc();
         head.set_name("DriverHead");
         head.set_position(head_world_pos);
@@ -399,7 +560,6 @@ impl ActiveVehicle {
         head.add_child(&head_vis);
         ragdoll_root.add_child(&head);
 
-        // --- Articulated Neck Joint ---
         let neck_pos = torso_world_pos.lerp(head_world_pos, 0.58);
         let mut neck = PinJoint2D::new_alloc();
         neck.set_name("DriverNeckJoint");
@@ -449,73 +609,112 @@ impl ActiveVehicle {
                 .abs()
                 .max(40.0);
             let couple = (-torque * 0.18) / wheelbase;
-            self.front_wheel.apply_central_force(roof_up * couple);
-            self.rear_wheel.apply_central_force(-roof_up * couple);
+            if let RigKind::Wheeled(w) = &mut self.rig {
+                w.front_wheel.apply_central_force(roof_up * couple);
+                w.rear_wheel.apply_central_force(-roof_up * couple);
+            }
         }
     }
 
     fn apply_drive_torque(&mut self) {
-        let rear_omega = self.rear_wheel.get_angular_velocity();
-        let front_omega = self.front_wheel.get_angular_velocity();
+        let RigKind::Wheeled(w) = &mut self.rig else {
+            return;
+        };
+        let rear_omega = w.rear_wheel.get_angular_velocity();
+        let front_omega = w.front_wheel.get_angular_velocity();
 
         let rear_factor =
             (1.0 - (rear_omega / self.physics.max_wheel_omega).clamp(0.0, 1.0)).powf(0.6);
         let front_factor =
             (1.0 - (front_omega / self.physics.max_wheel_omega).clamp(0.0, 1.0)).powf(0.6);
 
-        self.rear_wheel.apply_torque(
+        w.rear_wheel.apply_torque(
             self.physics.drive_torque * self.physics.rear_drive_bias * rear_factor,
         );
-        self.front_wheel.apply_torque(
+        w.front_wheel.apply_torque(
             self.physics.drive_torque * self.physics.front_drive_bias * front_factor,
         );
     }
 
     fn apply_brake_or_reverse(&mut self, can_reverse: bool) {
+        let RigKind::Wheeled(w) = &mut self.rig else {
+            return;
+        };
         let avg_omega =
-            0.5 * (self.rear_wheel.get_angular_velocity() + self.front_wheel.get_angular_velocity());
+            0.5 * (w.rear_wheel.get_angular_velocity() + w.front_wheel.get_angular_velocity());
 
         if avg_omega > 1.5 {
-            self.rear_wheel.apply_torque(-self.physics.brake_torque);
-            self.front_wheel.apply_torque(-self.physics.brake_torque);
+            w.rear_wheel.apply_torque(-self.physics.brake_torque);
+            w.front_wheel.apply_torque(-self.physics.brake_torque);
         } else if can_reverse {
             let rev_factor =
                 (1.0 - (avg_omega / self.physics.reverse_omega_limit).clamp(0.0, 1.0)).powf(0.7);
             let rev_torque =
                 self.physics.drive_torque * self.physics.reverse_power_ratio * rev_factor;
-            self.rear_wheel
+            w.rear_wheel
                 .apply_torque(-rev_torque * self.physics.rear_drive_bias);
-            self.front_wheel
+            w.front_wheel
                 .apply_torque(-rev_torque * self.physics.front_drive_bias);
         }
     }
 
     fn apply_engine_braking(&mut self) {
-        let rw = self.rear_wheel.get_angular_velocity();
-        let fw = self.front_wheel.get_angular_velocity();
+        let RigKind::Wheeled(w) = &mut self.rig else {
+            return;
+        };
+        let rw = w.rear_wheel.get_angular_velocity();
+        let fw = w.front_wheel.get_angular_velocity();
         if rw.abs() > 0.2 {
-            self.rear_wheel.apply_torque(
+            w.rear_wheel.apply_torque(
                 -rw.signum() * self.physics.engine_brake_torque.min(rw.abs() * 900.0),
             );
         }
         if fw.abs() > 0.2 {
-            self.front_wheel.apply_torque(
+            w.front_wheel.apply_torque(
                 -fw.signum() * self.physics.engine_brake_torque.min(fw.abs() * 900.0),
             );
         }
     }
 
-    fn update_strut_visuals(&mut self) {
-        let xf = self.chassis.get_global_transform();
-        let rear_top = xf * self.drawing.rear_strut_anchor;
-        let front_top = xf * self.drawing.front_strut_anchor;
-        let rear_bot = self.rear_wheel.get_global_position();
-        let front_bot = self.front_wheel.get_global_position();
+    fn update_rig_visuals(&mut self, dt: f32, powering: bool) {
+        match &mut self.rig {
+            RigKind::Wheeled(w) => {
+                let xf = self.chassis.get_global_transform();
+                let rear_top = xf * self.drawing.rear_strut_anchor;
+                let front_top = xf * self.drawing.front_strut_anchor;
+                let rear_bot = w.rear_wheel.get_global_position();
+                let front_bot = w.front_wheel.get_global_position();
 
-        self.rear_strut
-            .set_points(&PackedVector2Array::from(&[rear_top, rear_bot]));
-        self.front_strut
-            .set_points(&PackedVector2Array::from(&[front_top, front_bot]));
+                w.rear_strut
+                    .set_points(&PackedVector2Array::from(&[rear_top, rear_bot]));
+                w.front_strut
+                    .set_points(&PackedVector2Array::from(&[front_top, front_bot]));
+            }
+            RigKind::Rotor(r) => {
+                let target_rate = if self.crashed {
+                    0.0
+                } else if powering {
+                    42.0
+                } else {
+                    18.0
+                };
+                r.rotor_spin_rate += (target_rate - r.rotor_spin_rate) * (dt * 6.0).clamp(0.0, 1.0);
+                r.rotor_phase = (r.rotor_phase + r.rotor_spin_rate * dt) % TAU;
+
+                // Side-view perspective blade sweep: oscillates smoothly between compact and full span.
+                let span_factor = 0.22 + 0.78 * r.rotor_phase.cos().abs();
+                let half_len = self.drawing.main_rotor_span * span_factor;
+                let anchor = self.drawing.main_rotor_anchor;
+                r.main_blade.set_points(&PackedVector2Array::from(&[
+                    anchor + Vector2::new(-half_len, 0.0),
+                    anchor + Vector2::new(half_len, 0.0),
+                ]));
+
+                let cur_tail_rot = r.tail_rotor.get_rotation();
+                r.tail_rotor
+                    .set_rotation(cur_tail_rot + r.rotor_spin_rate * 1.4 * dt);
+            }
+        }
     }
 
     fn create_wheel(
