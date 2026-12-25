@@ -1,6 +1,7 @@
 pub mod cavern;
 pub mod countryside;
 pub mod mars;
+pub mod water;
 
 use std::f32::consts::TAU;
 
@@ -12,10 +13,16 @@ pub enum SceneId {
     Countryside,
     Mars,
     Cavern,
+    Water,
 }
 
 impl SceneId {
-    pub const ALL: &'static [SceneId] = &[SceneId::Countryside, SceneId::Mars, SceneId::Cavern];
+    pub const ALL: &'static [SceneId] = &[
+        SceneId::Countryside,
+        SceneId::Mars,
+        SceneId::Cavern,
+        SceneId::Water,
+    ];
 
     pub fn next(self) -> Self {
         let idx = Self::ALL.iter().position(|&id| id == self).unwrap_or(0);
@@ -32,6 +39,7 @@ impl SceneId {
             SceneId::Countryside => countryside::config(),
             SceneId::Mars => mars::config(),
             SceneId::Cavern => cavern::config(),
+            SceneId::Water => water::config(),
         }
     }
 }
@@ -55,6 +63,8 @@ pub struct ScenePhysics {
     pub sample_height: fn(f32) -> f32,
     /// Optional overhead ceiling/obstacle surface Y at world X (smaller Y = higher on screen).
     pub sample_ceiling: Option<fn(f32) -> f32>,
+    /// True when the playable surface is dynamic ocean water with traveling waves.
+    pub is_water: bool,
 }
 
 impl Default for ScenePhysics {
@@ -66,6 +76,7 @@ impl Default for ScenePhysics {
             fuel_interval_px: 7600.0,
             sample_height: countryside::sample_height,
             sample_ceiling: None,
+            is_water: false,
         }
     }
 }

@@ -90,6 +90,11 @@ impl TerrainBuilder {
         let mut container = Node2D::new_alloc();
         container.set_name(&format!("TerrainChunk_{chunk_index}"));
 
+        // Water stages use dynamic waves (`WaterSystem`) rather than a solid surface floor.
+        if self.scene.physics.is_water {
+            return container;
+        }
+
         let start_x = chunk_index as f32 * CHUNK_WIDTH;
         let steps = (CHUNK_WIDTH / POINT_STEP).round() as i32;
 

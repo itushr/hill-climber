@@ -82,9 +82,21 @@ impl FuelSystem {
         focus_x: f32,
         sample_height: fn(f32) -> f32,
     ) {
+        self.update_pickups_with_surface(world_parent, focus_x, |x| sample_height(x), false);
+    }
+
+    pub fn update_pickups_with_surface<F>(
+        &mut self,
+        world_parent: &mut Node2D,
+        focus_x: f32,
+        surface_y: F,
+        bob_on_surface: bool,
+    ) where
+        F: Fn(f32) -> f32,
+    {
         while self.next_fuel_x < focus_x + 3200.0 {
             let fx = self.next_fuel_x;
-            let fy = sample_height(fx) - 26.0;
+            let fy = surface_y(fx) - 26.0;
             let pickup = spawn_fuel_can(world_parent, Vector2::new(fx, fy));
             self.pickups.push(pickup);
             self.next_fuel_x += self.interval_px;
@@ -93,6 +105,12 @@ impl FuelSystem {
         let mut collected = false;
         let mut i = 0;
         while i < self.pickups.len() {
+            if bob_on_surface {
+                let px = self.pickups[i].x;
+                self.pickups[i]
+                    .area
+                    .set_position(Vector2::new(px, surface_y(px) - 24.0));
+            }
             let should_remove = if self.pickups[i].area.has_overlapping_bodies() {
                 collected = true;
                 true
