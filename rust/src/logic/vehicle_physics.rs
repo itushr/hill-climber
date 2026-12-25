@@ -483,8 +483,14 @@ impl ActiveVehicle {
 
         match self.physics.mode {
             VehicleMode::Boat => {
-                // Check whether either end (front bow or back stern) or center rim dipped deeply
-                // into the water — shallow surface splashes are harmless, deep dips flood & drown!
+                let boat_angle = wrap_angle_delta(self.chassis.get_rotation());
+                let wave_angle = water.sample_slope(com_world.x).atan().clamp(-0.50, 0.50);
+                let angle_cos = boat_angle.cos();
+
+                // How closely the boat is aligned to either the local wave surface OR horizontal
+                // (gives generous room for human error when trying to land parallel!).
+                let align_err = (boat_angle - wave_angle).abs().min(boat_angle.abs());
+
                 let stern_end = xf * Vector2::new(-60.0, -6.0);
                 let mid_top = xf * Vector2::new(0.0, -4.0);
                 let bow_end = xf * Vector2::new(64.0, -8.0);
@@ -492,36 +498,37 @@ impl ActiveVehicle {
                 let stern_dip = stern_end.y - water.sample_height(stern_end.x);
                 let mid_dip = mid_top.y - water.sample_height(mid_top.x);
                 let bow_dip = bow_end.y - water.sample_height(bow_end.x);
-                let angle_cos = self.chassis.get_rotation().cos();
+                let max_end_dip = stern_dip.max(bow_dip);
 
-                // Landing straight lets a flat splash rebound safely; dipping either end deeply
-                // into the water (crooked landing) or capsizing floods the boat and drowns it!
+                // Parallel (or nearly parallel, within ~41 deg of either the local wave OR horizontal)
+                // landings NEVER sink: they rebound buoyantly on the surface, leaving fair room for
+                // human error. Only genuinely crooked landings (> ~41 deg off both) whose end plunges
+                // deeply into water, or capsizes, flood & drown!
                 let capsized_in_water =
-                    angle_cos < 0.28 && (stern_dip > 0.0 || bow_dip > 0.0 || mid_dip > 0.0);
-                let bow_speared = bow_dip > 19.0 && (bow_dip - stern_dip) > 18.0;
-                let stern_speared = stern_dip > 19.0 && (stern_dip - bow_dip) > 18.0;
-                let severe_end_dip = (bow_dip > 28.0 && (bow_dip - stern_dip) > 20.0)
-                    || (stern_dip > 28.0 && (stern_dip - bow_dip) > 20.0);
+                    angle_cos < 0.35 && (stern_dip > -6.0 || bow_dip > -6.0 || mid_dip > -6.0);
+                let crooked_landing = align_err > 0.72;
+                let deep_crooked_dip = crooked_landing && max_end_dip > 22.0;
+                let severe_crooked_dip = crooked_landing && max_end_dip > 32.0;
 
                 let mut boat_flooded = false;
                 if let RigKind::Boat(b) = &mut self.rig {
                     if !b.flooded {
-                        if capsized_in_water || severe_end_dip || mid_dip > 42.0 {
+                        if capsized_in_water || severe_crooked_dip {
                             b.flooded = true;
-                        } else if bow_speared || stern_speared {
+                        } else if deep_crooked_dip {
                             b.swamped_time += dt;
-                            if b.swamped_time >= 0.08 {
+                            if b.swamped_time >= 0.09 {
                                 b.flooded = true;
                             }
                         } else {
-                            b.swamped_time = (b.swamped_time - dt * 3.0).max(0.0);
+                            b.swamped_time = (b.swamped_time - dt * 4.0).max(0.0);
                         }
                     }
                     boat_flooded = b.flooded;
                 }
 
                 if boat_flooded {
-                    // Boat took on water from a deep end dip: loses buoyancy, sinks, and drowns.
+                    // Boat took on water from a crooked deep dip or capsize: sinks and drowns.
                     let drag = Vector2::new(-vel.x * 34.0, -vel.y * 52.0);
                     let weak_buoy = Vector2::new(0.0, -weight * 0.16);
                     self.chassis.apply_central_force(drag + weak_buoy);
@@ -535,14 +542,18 @@ impl ActiveVehicle {
                     return;
                 }
 
-                // 3-point keel buoyancy so the boat floats cleanly on the water and launches
-                // smoothly into the air when riding fast over wave crests!
+                // 3-point keel sampling: apply main buoyancy & splash cushion centrally so flat /
+                // parallel landings bounce cleanly UP instead of whipping the bow nose-down into water!
                 let sample_offsets = [
                     Vector2::new(-44.0, 17.5),
                     Vector2::new(0.0, 18.5),
                     Vector2::new(46.0, 16.5),
                 ];
                 let mut submerged_points = 0;
+                let mut total_buoy_y = 0.0_f32;
+                let mut total_damp_y = 0.0_f32;
+                let mut total_drag_x = 0.0_f32;
+                let mut total_launch_y = 0.0_f32;
 
                 for local_pt in sample_offsets {
                     let world_pt = xf * local_pt;
@@ -550,33 +561,38 @@ impl ActiveVehicle {
                     let depth = world_pt.y - wave_y;
                     if depth > 0.0 {
                         submerged_points += 1;
-                        let arm = world_pt - com_world;
-                        let pt_vel = vel + Vector2::new(-omega * arm.y, omega * arm.x);
-
-                        let buoyant_y = -(depth.min(90.0) * self.physics.boat_buoyancy_k);
-                        // Asymmetric vertical water damping: strong splash absorption on downward
-                        // entry (so straight landings rebound cleanly), very light resistance when
-                        // rising so wave crests launch the boat cleanly into the air!
-                        let vertical_damp = if pt_vel.y > 0.0 {
-                            -pt_vel.y * 58.0
+                        let clamped_depth = depth.min(110.0);
+                        // Progressive buoyancy cushions hard parallel landings so the hull pops back up cleanly.
+                        let extra_cushion = if clamped_depth > 18.0 {
+                            (clamped_depth - 18.0) * self.physics.boat_buoyancy_k * 0.65
                         } else {
-                            -pt_vel.y * 6.0
+                            0.0
                         };
-                        let horiz_drag = -pt_vel.x * 3.2;
-                        self.chassis
-                            .apply_force_ex(Vector2::new(horiz_drag, buoyant_y + vertical_damp))
-                            .position(arm)
-                            .done();
+                        total_buoy_y -= clamped_depth * self.physics.boat_buoyancy_k + extra_cushion;
+
+                        // Asymmetric vertical damping: strong downward splash absorption, light upward drag
+                        // so rising wave crests launch the boat smoothly into the air!
+                        total_damp_y += if vel.y > 0.0 {
+                            -vel.y * 62.0
+                        } else {
+                            -vel.y * 5.0
+                        };
+                        total_drag_x += -vel.x * 3.0;
 
                         // Rising wave faces act as natural launch ramps at speed!
                         let slope = water.sample_slope(world_pt.x);
                         if slope < -0.05 && vel.x > 100.0 {
                             let speed_ratio = ((vel.x - 100.0) / 210.0).clamp(0.0, 2.0);
-                            let launch_lift = (-slope).min(0.60) * 30_000.0 * speed_ratio;
-                            self.chassis
-                                .apply_central_force(Vector2::new(0.0, -launch_lift));
+                            total_launch_y -= (-slope).min(0.60) * 30_000.0 * speed_ratio;
                         }
                     }
+                }
+
+                if submerged_points > 0 {
+                    self.chassis.apply_central_force(Vector2::new(
+                        total_drag_x,
+                        total_buoy_y + total_damp_y + total_launch_y,
+                    ));
                 }
 
                 let is_air = submerged_points == 0;
@@ -596,20 +612,20 @@ impl ActiveVehicle {
                 }
 
                 if !is_air {
-                    // On water: gentle stability ONLY when landing somewhat straight; crooked
-                    // landings are not auto-saved so a dipping end plunges deep and floods.
-                    self.chassis.set_angular_damp(1.45);
-                    let wave_angle = water.sample_slope(com_world.x).atan().clamp(-0.55, 0.55);
-                    let angle_err = wrap_angle_delta(wave_angle - self.chassis.get_rotation());
-                    if angle_err.abs() <= 0.38 {
-                        self.chassis
-                            .apply_torque(angle_err * 42_000.0 - omega * 16_000.0);
+                    // On water: when reasonably parallel, smoothly and cleanly conform to the wave
+                    // slope with strong angular damping (no violent bounce or nose-dive!).
+                    self.chassis.set_angular_damp(2.2);
+                    if !crooked_landing {
+                        let angle_err = wrap_angle_delta(wave_angle - boat_angle);
+                        let restoring = (angle_err * 85_000.0 - omega * 42_000.0)
+                            .clamp(-180_000.0, 180_000.0);
+                        self.chassis.apply_torque(restoring);
                     } else {
-                        self.chassis.apply_torque(-omega * 9_000.0);
+                        self.chassis.apply_torque(-omega * 8_000.0);
                     }
                 } else {
-                    // In air: low angular damping so smooth flipping & brake-leveling feel crisp.
-                    self.chassis.set_angular_damp(0.28);
+                    // In air: moderate angular damping so braking feels crisp without runaway spin.
+                    self.chassis.set_angular_damp(0.55);
                 }
             }
             VehicleMode::Wheeled => {
@@ -738,31 +754,38 @@ impl ActiveVehicle {
                 events.flips_completed_now += 1;
             }
 
-            // Skill-based air balance:
-            // - Pressing Brake (`A`/`Left`/`S`/`Down`) levels the bow down for a straight landing.
+            // Skill-based air balance (tuned for boat inertia ~22,500 kg*px^2):
+            // - Pressing Brake (`A`/`Left`/`S`/`Down`) smoothly levels the bow down without
+            //   violently overshooting into a nose-dive.
             // - Auto nose-up flip ONLY begins once BOTH front & back ends have been in air for > 1.0s,
             //   with rotation velocity directly proportional to the boat's speed!
             let omega = self.chassis.get_angular_velocity();
             let speed = self.chassis.get_linear_velocity().length();
+            let boat_angle = wrap_angle_delta(angle);
             let braking_air = input.brake || input.move_left || input.descend;
             if braking_air {
-                let target_omega = 4.2_f32;
+                // Smooth responsive leveling; eases off once already pitched slightly nose-down
+                // so a slight human over-hold doesn't violently spear the bow straight downward.
+                let target_omega = if boat_angle > 0.25 { 0.85_f32 } else { 2.4_f32 };
                 let err = target_omega - omega;
                 if err > 0.0 {
-                    let torque = (err * 280_000.0).min(650_000.0);
+                    let torque = (err * 85_000.0).min(175_000.0);
                     self.chassis.apply_torque(torque);
+                } else {
+                    self.chassis.apply_torque(err * 55_000.0);
                 }
             } else if both_ends_air_time > 1.0 {
-                // Rotation velocity directly proportional to boat velocity (`speed * 0.012`).
-                let target_omega = -(speed * 0.012).min(8.5);
+                // Rotation velocity directly proportional to boat velocity (`speed * 0.0055`).
+                let target_omega = -(speed * 0.0055).min(4.2);
                 let err = target_omega - omega;
                 if err < 0.0 {
-                    let torque = (err * 210_000.0).max(-520_000.0);
+                    let torque = (err * 70_000.0).max(-160_000.0);
                     self.chassis.apply_torque(torque);
                 }
             } else {
-                // Short hops (< 1s with both ends airborne): gently calm spin without auto-flipping.
-                self.chassis.apply_torque(-omega * 9_000.0);
+                // Short hops (< 1s with both ends airborne): gently calm leftover crest spin
+                // so the boat stays steady without flipping early.
+                self.chassis.apply_torque(-omega * 24_000.0);
             }
             self.was_airborne = true;
             return;
