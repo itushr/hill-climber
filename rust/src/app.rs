@@ -1,19 +1,35 @@
-use godot::classes::{CanvasLayer, INode2D, Node2D};
+use godot::classes::{CanvasLayer, INode2D, Node2D, node::ProcessMode};
 use godot::prelude::*;
 
+use crate::logic::audio_system::AudioSystem;
 use crate::logic::camera_controller::CameraController;
 use crate::logic::fuel_system::FuelSystem;
 use crate::logic::input_handler::InputHandler;
+use crate::logic::score_system::ScoreSystem;
 use crate::logic::terrain_builder::TerrainBuilder;
 use crate::logic::vehicle_physics::ActiveVehicle;
 use crate::scenes::SceneId;
 use crate::screens::AppScreen;
+use crate::screens::game_over::{GameOverCallbacks, GameOverScreen};
 use crate::screens::home::{HomeScreen, HomeScreenCallbacks};
 use crate::screens::hud::GameplayHud;
+use crate::screens::pause_modal::{PauseModal, PauseModalCallbacks};
 use crate::vehicles::VehicleId;
 
 const PIXELS_PER_METER: f32 = 45.0;
 const SPAWN_X: f32 = 120.0;
+const OUT_OF_FUEL_MAX_WAIT: f32 = 4.0;
+const OUT_OF_FUEL_STOP_HOLD: f32 = 0.55;
+const CRASH_PHOTO_DELAY: f32 = 1.15;
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum RunPhase {
+    Active,
+    OutOfFuel { elapsed: f32, stop_hold: f32 },
+    DriverCrashed { elapsed: f32 },
+    CapturingPhoto { frames_waited: u8 },
+    GameOverShown,
+}
 
 #[derive(GodotClass)]
 #[class(base=Node2D)]
@@ -23,16 +39,21 @@ pub struct TekdiGame {
     selected_scene: SceneId,
     selected_vehicle: VehicleId,
     backdrop_layer: Option<Gd<CanvasLayer>>,
+    world_root: Option<Gd<Node2D>>,
     terrain: Option<TerrainBuilder>,
     vehicle: Option<ActiveVehicle>,
     camera: Option<CameraController>,
+    audio: Option<AudioSystem>,
     fuel: FuelSystem,
+    score: ScoreSystem,
     input: InputHandler,
     home_screen: Option<HomeScreen>,
     hud: Option<GameplayHud>,
+    pause_modal: Option<PauseModal>,
+    game_over_screen: Option<GameOverScreen>,
     distance_m: f32,
-    game_over: bool,
-    out_of_fuel_stop_timer: f32,
+    paused: bool,
+    run_phase: RunPhase,
 }
 
 #[godot_api]
@@ -46,54 +67,88 @@ impl INode2D for TekdiGame {
             selected_scene: SceneId::Countryside,
             selected_vehicle: VehicleId::Buggy,
             backdrop_layer: None,
+            world_root: None,
             terrain: None,
             vehicle: None,
             camera: None,
+            audio: None,
             fuel: FuelSystem::new(
                 default_vehicle.physics.fuel_capacity,
                 default_vehicle.physics.fuel_drain_idle,
                 default_vehicle.physics.fuel_drain_throttle,
                 default_scene.physics.fuel_interval_px,
             ),
+            score: ScoreSystem::new(),
             input: InputHandler::new(),
             home_screen: None,
             hud: None,
+            pause_modal: None,
+            game_over_screen: None,
             distance_m: 0.0,
-            game_over: false,
-            out_of_fuel_stop_timer: 0.0,
+            paused: false,
+            run_phase: RunPhase::Active,
         }
     }
 
     fn ready(&mut self) {
+        // Root stays responsive while paused so PauseModal / GameOver / Esc continue working.
+        self.base_mut().set_process_mode(ProcessMode::ALWAYS);
+
         self.rebuild_backdrop();
 
         let scene_cfg = self.selected_scene.config();
         let vehicle_cfg = self.selected_vehicle.config();
 
-        let callbacks = HomeScreenCallbacks {
+        let home_cb = HomeScreenCallbacks {
             on_prev_vehicle: self.base().callable("prev_vehicle"),
             on_next_vehicle: self.base().callable("next_vehicle"),
             on_prev_scene: self.base().callable("prev_scene"),
             on_next_scene: self.base().callable("next_scene"),
             on_play: self.base().callable("play_game"),
         };
+        let on_pause = self.base().callable("toggle_pause");
+        let pause_cb = PauseModalCallbacks {
+            on_resume: self.base().callable("resume_game"),
+            on_restart: self.base().callable("restart_game"),
+            on_home: self.base().callable("return_home"),
+        };
+        let gameover_cb = GameOverCallbacks {
+            on_restart: self.base().callable("restart_game"),
+            on_home: self.base().callable("return_home"),
+        };
 
         let mut root_node: Gd<Node2D> = self.to_gd().upcast();
 
-        let mut hud = GameplayHud::new(&mut root_node);
+        // Pausable simulation world container (freezes physics cleanly on pause/game over).
+        let mut world_root = Node2D::new_alloc();
+        world_root.set_name("WorldRoot");
+        world_root.set_process_mode(ProcessMode::PAUSABLE);
+        root_node.add_child(&world_root);
+
+        let terrain = TerrainBuilder::new(&mut world_root, scene_cfg);
+        self.terrain = Some(terrain);
+        self.world_root = Some(world_root);
+
+        let camera = CameraController::new(&mut root_node);
+        self.camera = Some(camera);
+
+        let audio = AudioSystem::new(&mut root_node);
+        self.audio = Some(audio);
+
+        let mut hud = GameplayHud::new(&mut root_node, on_pause);
         hud.set_visible(false);
         self.hud = Some(hud);
 
-        let mut home = HomeScreen::new(&mut root_node, callbacks);
+        let mut home = HomeScreen::new(&mut root_node, home_cb);
         home.refresh(vehicle_cfg, scene_cfg);
         home.set_visible(true);
         self.home_screen = Some(home);
 
-        let terrain = TerrainBuilder::new(&mut root_node, scene_cfg);
-        self.terrain = Some(terrain);
+        let pause_modal = PauseModal::new(&mut root_node, pause_cb);
+        self.pause_modal = Some(pause_modal);
 
-        let camera = CameraController::new(&mut root_node);
-        self.camera = Some(camera);
+        let game_over_screen = GameOverScreen::new(&mut root_node, gameover_cb);
+        self.game_over_screen = Some(game_over_screen);
 
         self.enter_home();
     }
@@ -115,8 +170,55 @@ impl TekdiGame {
     }
 
     #[func]
+    pub fn restart_game(&mut self) {
+        self.start_run();
+    }
+
+    #[func]
     pub fn return_home(&mut self) {
         self.enter_home();
+    }
+
+    #[func]
+    pub fn toggle_pause(&mut self) {
+        if self.screen != AppScreen::Playing {
+            return;
+        }
+        if matches!(
+            self.run_phase,
+            RunPhase::CapturingPhoto { .. } | RunPhase::GameOverShown
+        ) {
+            return;
+        }
+        if self.paused {
+            self.resume_game();
+        } else {
+            self.pause_game();
+        }
+    }
+
+    #[func]
+    pub fn pause_game(&mut self) {
+        if self.screen != AppScreen::Playing || self.paused {
+            return;
+        }
+        self.paused = true;
+        self.set_tree_paused(true);
+        if let Some(modal) = self.pause_modal.as_mut() {
+            modal.set_visible(true);
+        }
+    }
+
+    #[func]
+    pub fn resume_game(&mut self) {
+        if !self.paused {
+            return;
+        }
+        self.paused = false;
+        self.set_tree_paused(false);
+        if let Some(modal) = self.pause_modal.as_mut() {
+            modal.set_visible(false);
+        }
     }
 
     #[func]
@@ -151,6 +253,24 @@ impl TekdiGame {
     }
 
     #[func]
+    pub fn is_paused(&self) -> bool {
+        self.paused
+    }
+
+    #[func]
+    pub fn is_game_over_shown(&self) -> bool {
+        self.run_phase == RunPhase::GameOverShown
+    }
+
+    #[func]
+    pub fn is_driver_detached(&self) -> bool {
+        self.vehicle
+            .as_ref()
+            .map(|v| v.is_driver_detached())
+            .unwrap_or(false)
+    }
+
+    #[func]
     pub fn get_vehicle_position(&self) -> Vector2 {
         self.vehicle
             .as_ref()
@@ -169,6 +289,11 @@ impl TekdiGame {
     #[func]
     pub fn get_total_flips(&self) -> i32 {
         self.vehicle.as_ref().map(|v| v.total_flips()).unwrap_or(0)
+    }
+
+    #[func]
+    pub fn get_score(&self) -> i32 {
+        self.score.score()
     }
 
     #[func]
@@ -192,9 +317,28 @@ impl TekdiGame {
             vehicle.apply_vertical_launch(vy);
         }
     }
+
+    #[func]
+    pub fn drain_fuel_for_test(&mut self) {
+        self.fuel.drain_all();
+    }
+
+    #[func]
+    pub fn trigger_crash_for_test(&mut self) {
+        if let Some(vehicle) = self.vehicle.as_mut() {
+            vehicle.trigger_crash_for_test();
+        }
+        if matches!(self.run_phase, RunPhase::Active | RunPhase::OutOfFuel { .. }) {
+            self.run_phase = RunPhase::DriverCrashed { elapsed: 0.0 };
+        }
+    }
 }
 
 impl TekdiGame {
+    fn set_tree_paused(&self, paused: bool) {
+        self.base().get_tree().set_pause(paused);
+    }
+
     fn rebuild_backdrop(&mut self) {
         if let Some(mut old) = self.backdrop_layer.take() {
             old.queue_free();
@@ -243,31 +387,34 @@ impl TekdiGame {
             (scene_cfg.physics.sample_height)(SPAWN_X) - vehicle_cfg.physics.spawn_clearance_y;
         let spawn_pos = Vector2::new(SPAWN_X, spawn_y);
 
-        let mut root_node: Gd<Node2D> = self.to_gd().upcast();
-        let vehicle = ActiveVehicle::spawn(
-            &mut root_node,
-            spawn_pos,
-            vehicle_cfg,
-            scene_cfg.physics.gravity_scale,
-        );
-        self.vehicle = Some(vehicle);
-
-        if with_fuel_pickups {
-            self.fuel.update_pickups(
-                &mut root_node,
-                SPAWN_X,
-                scene_cfg.physics.sample_height,
+        if let Some(mut world_root) = self.world_root.clone() {
+            let vehicle = ActiveVehicle::spawn(
+                &mut world_root,
+                spawn_pos,
+                vehicle_cfg,
+                scene_cfg.physics.gravity_scale,
             );
+            self.vehicle = Some(vehicle);
+
+            if with_fuel_pickups {
+                self.fuel.update_pickups(
+                    &mut world_root,
+                    SPAWN_X,
+                    scene_cfg.physics.sample_height,
+                );
+            }
         }
 
         spawn_pos
     }
 
     fn enter_home(&mut self) {
+        self.paused = false;
+        self.set_tree_paused(false);
         self.screen = AppScreen::Home;
         self.distance_m = 0.0;
-        self.game_over = false;
-        self.out_of_fuel_stop_timer = 0.0;
+        self.score.reset();
+        self.run_phase = RunPhase::Active;
 
         let spawn_pos = self.spawn_selected_stage_and_vehicle(false);
 
@@ -276,7 +423,14 @@ impl TekdiGame {
         }
 
         if let Some(hud) = self.hud.as_mut() {
+            hud.clear_popups();
             hud.set_visible(false);
+        }
+        if let Some(modal) = self.pause_modal.as_mut() {
+            modal.set_visible(false);
+        }
+        if let Some(go) = self.game_over_screen.as_mut() {
+            go.hide();
         }
 
         if let Some(home) = self.home_screen.as_mut() {
@@ -289,10 +443,12 @@ impl TekdiGame {
     }
 
     fn start_run(&mut self) {
+        self.paused = false;
+        self.set_tree_paused(false);
         self.screen = AppScreen::Playing;
         self.distance_m = 0.0;
-        self.game_over = false;
-        self.out_of_fuel_stop_timer = 0.0;
+        self.score.reset();
+        self.run_phase = RunPhase::Active;
 
         let spawn_pos = self.spawn_selected_stage_and_vehicle(true);
 
@@ -303,10 +459,17 @@ impl TekdiGame {
         if let Some(home) = self.home_screen.as_mut() {
             home.set_visible(false);
         }
+        if let Some(modal) = self.pause_modal.as_mut() {
+            modal.set_visible(false);
+        }
+        if let Some(go) = self.game_over_screen.as_mut() {
+            go.hide();
+        }
 
         if let Some(hud) = self.hud.as_mut() {
+            hud.clear_popups();
             hud.set_visible(true);
-            hud.update(self.fuel.ratio(), self.distance_m);
+            hud.update(0.0, self.fuel.ratio(), self.score.score(), self.distance_m);
         }
     }
 
@@ -326,19 +489,53 @@ impl TekdiGame {
     }
 
     fn step_playing(&mut self, dt: f32) {
+        // Handle Esc pause toggle (or return Home from Game Over).
         if self.input.just_pressed_back() {
-            self.enter_home();
+            if self.run_phase == RunPhase::GameOverShown {
+                self.enter_home();
+            } else {
+                self.toggle_pause();
+            }
             return;
         }
 
-        if self.input.just_pressed_restart(self.game_over) {
+        if self.paused {
+            return;
+        }
+
+        // Handle photo capture & Game Over screen phases.
+        match self.run_phase {
+            RunPhase::CapturingPhoto { frames_waited } => {
+                if frames_waited == 0 {
+                    if let Some(hud) = self.hud.as_mut() {
+                        hud.set_visible(false);
+                    }
+                    self.run_phase = RunPhase::CapturingPhoto { frames_waited: 1 };
+                } else {
+                    self.complete_photo_capture();
+                }
+                return;
+            }
+            RunPhase::GameOverShown => {
+                if let Some(go) = self.game_over_screen.as_mut() {
+                    go.update(dt);
+                }
+                if self.input.just_pressed_restart(true) {
+                    self.start_run();
+                }
+                return;
+            }
+            _ => {}
+        }
+
+        if self.input.just_pressed_restart(false) {
             self.start_run();
             return;
         }
 
         let drive_input = self.input.poll_drive();
 
-        if !self.game_over {
+        if self.run_phase == RunPhase::Active {
             self.fuel.consume(dt, drive_input.gas || drive_input.brake);
         }
 
@@ -348,46 +545,108 @@ impl TekdiGame {
             None => return,
         };
 
-        if events.crashed_now {
-            self.game_over = true;
+        if events.flips_completed_now > 0 {
+            let awards = self.score.record_flips(events.flips_completed_now);
+            if let Some(hud) = self.hud.as_mut() {
+                for pts in awards {
+                    hud.spawn_flip_popup(pts);
+                }
+            }
+        }
+        if events.landed_now {
+            self.score.on_landed();
         }
 
-        let (pos, vel, airborne) = match self.vehicle.as_ref() {
-            Some(v) => (v.chassis_position(), v.linear_velocity(), v.is_airborne()),
+        if events.crashed_now {
+            self.run_phase = RunPhase::DriverCrashed { elapsed: 0.0 };
+        }
+
+        let (chassis_pos, focus_pos, vel, airborne) = match self.vehicle.as_ref() {
+            Some(v) => (
+                v.chassis_position(),
+                v.focus_position(),
+                v.linear_velocity(),
+                v.is_airborne(),
+            ),
             None => return,
         };
 
-        let cur_dist = ((pos.x - SPAWN_X) / PIXELS_PER_METER).max(0.0);
+        let cur_dist = ((chassis_pos.x - SPAWN_X) / PIXELS_PER_METER).max(0.0);
         if cur_dist > self.distance_m {
             self.distance_m = cur_dist;
         }
 
-        if !self.game_over && !self.fuel.has_fuel() {
-            if vel.length() < 18.0 {
-                self.out_of_fuel_stop_timer += dt;
-                if self.out_of_fuel_stop_timer >= 1.5 {
-                    self.game_over = true;
+        // Advance end-of-run timers (out of fuel: wait until stopped, hard limit 4.0s;
+        // driver head crash: brief tumble beat before taking photograph).
+        match &mut self.run_phase {
+            RunPhase::Active => {
+                if !self.fuel.has_fuel() {
+                    self.run_phase = RunPhase::OutOfFuel {
+                        elapsed: 0.0,
+                        stop_hold: 0.0,
+                    };
                 }
-            } else {
-                self.out_of_fuel_stop_timer = 0.0;
             }
+            RunPhase::OutOfFuel { elapsed, stop_hold } => {
+                if self.fuel.has_fuel() {
+                    // Picked up a fuel canister while coasting!
+                    self.run_phase = RunPhase::Active;
+                } else {
+                    *elapsed += dt;
+                    if vel.length() < 18.0 {
+                        *stop_hold += dt;
+                    } else {
+                        *stop_hold = 0.0;
+                    }
+                    if *stop_hold >= OUT_OF_FUEL_STOP_HOLD || *elapsed >= OUT_OF_FUEL_MAX_WAIT {
+                        self.run_phase = RunPhase::CapturingPhoto { frames_waited: 0 };
+                    }
+                }
+            }
+            RunPhase::DriverCrashed { elapsed } => {
+                *elapsed += dt;
+                if *elapsed >= CRASH_PHOTO_DELAY {
+                    self.run_phase = RunPhase::CapturingPhoto { frames_waited: 0 };
+                }
+            }
+            RunPhase::CapturingPhoto { .. } | RunPhase::GameOverShown => {}
         }
 
         if let Some(terrain) = self.terrain.as_mut() {
-            terrain.update_around(pos.x);
+            terrain.update_around(chassis_pos.x);
         }
 
         let sample_height = self.selected_scene.config().physics.sample_height;
-        let mut root_node: Gd<Node2D> = self.to_gd().upcast();
-        self.fuel
-            .update_pickups(&mut root_node, pos.x, sample_height);
+        if let Some(mut world_root) = self.world_root.clone() {
+            self.fuel
+                .update_pickups(&mut world_root, chassis_pos.x, sample_height);
+        }
 
         if let Some(camera) = self.camera.as_mut() {
-            camera.update_play(dt, pos, vel, airborne);
+            camera.update_play(dt, focus_pos, vel, airborne);
         }
 
         if let Some(hud) = self.hud.as_mut() {
-            hud.update(self.fuel.ratio(), self.distance_m);
+            hud.update(dt, self.fuel.ratio(), self.score.score(), self.distance_m);
         }
+    }
+
+    fn complete_photo_capture(&mut self) {
+        let photo = self
+            .base()
+            .get_viewport()
+            .and_then(|vp| vp.get_texture())
+            .and_then(|tex| tex.get_image());
+
+        if let Some(audio) = self.audio.as_mut() {
+            audio.play_shutter();
+        }
+
+        self.set_tree_paused(true);
+
+        if let Some(go) = self.game_over_screen.as_mut() {
+            go.show(photo, self.distance_m, self.score.score());
+        }
+        self.run_phase = RunPhase::GameOverShown;
     }
 }
