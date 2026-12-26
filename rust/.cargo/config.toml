@@ -1,3 +1,11 @@
 [env]
 GDRUST_GODOT_BIN = "/home/tushar/Desktop/godot/godot"
 GODOT4_BIN = "/home/tushar/Desktop/godot/godot"
+
+[target.wasm32-unknown-emscripten]
+rustflags = [
+    "-C", "link-args=-sSIDE_MODULE=2",
+    "-C", "llvm-args=-enable-emscripten-cxx-exceptions=0",
+    "-Z", "default-visibility=hidden",
+    "-Z", "link-native-libraries=no",
+]

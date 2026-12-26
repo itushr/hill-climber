@@ -7,4 +7,7 @@ edition = "2024"
 crate-type = ["cdylib"]
 
 [dependencies]
-godot = { version = "0.5.6", features = ["api-custom"] }
+godot = { version = "=0.5.5", features = ["api-custom", "experimental-wasm", "lazy-function-tables"] }
+
+[features]
+nothreads = ["godot/experimental-wasm-nothreads"]
