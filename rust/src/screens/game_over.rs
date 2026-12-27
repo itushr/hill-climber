@@ -161,7 +161,7 @@ impl GameOverScreen {
             }
         }
         self.stats_label
-            .set_text(&format!("SCORE: {score}    |    DISTANCE: {distance_m:.0} m"));
+            .set_text(&format!("SCORE: {score}    |    DISTANCE: {distance_m:.0}m"));
         self.flash_remaining = FLASH_DURATION;
         self.shown_elapsed = 0.0;
         self.flash_rect

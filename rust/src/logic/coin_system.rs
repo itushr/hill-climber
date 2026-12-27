@@ -130,8 +130,13 @@ impl CoinSystem {
                 } else {
                     0.5
                 };
-                // Smooth gentle parabolic arc across the bunch (coins remain completely still).
-                let arc_lift = (norm * PI).sin() * 24.0;
+                // For non-helicopter scenes, place every coin at a fixed height from the surface.
+                // Only the overhead-obstacle (Cavern) stage adds arc lift / aerial elevation.
+                let arc_lift = if sample_ceiling.is_some() {
+                    (norm * PI).sin() * 24.0
+                } else {
+                    0.0
+                };
                 let base_clearance = if is_water { 54.0 } else { 34.0 };
                 let ground_coin_y = surface_y(fx) - base_clearance - arc_lift;
 

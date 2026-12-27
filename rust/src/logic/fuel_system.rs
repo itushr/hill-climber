@@ -209,65 +209,139 @@ fn spawn_fuel_can(parent: &mut Node2D, pos: Vector2) -> FuelPickup {
     FuelPickup { area, x: pos.x }
 }
 
-/// Builds a black-and-white jerrycan fuel tank shape used by both world pickups and HUD.
-/// Pass `with_outer_outline = false` for the borderless HUD icon.
+/// Builds a sleek, high-craft monochrome racing fuel canister with sculpted handle bridge,
+/// ribbed filler nozzle, and a crisp white fuel-drop emblem (no cheap X cross).
 pub fn build_jerrycan_visual(parent: &mut Node2D, with_outer_outline: bool) {
+    // Sleek octagonal-chamfered canister body silhouette.
     let body_pts = PackedVector2Array::from(&[
-        Vector2::new(-12.0, 17.0),
-        Vector2::new(12.0, 17.0),
-        Vector2::new(14.0, 15.0),
-        Vector2::new(14.0, -11.0),
-        Vector2::new(11.0, -14.0),
-        Vector2::new(-4.0, -14.0),
-        Vector2::new(-14.0, -4.0),
-        Vector2::new(-14.0, 15.0),
+        Vector2::new(-11.5, 17.5),
+        Vector2::new(11.5, 17.5),
+        Vector2::new(14.5, 14.5),
+        Vector2::new(14.5, -10.5),
+        Vector2::new(11.0, -14.5),
+        Vector2::new(-3.5, -14.5),
+        Vector2::new(-14.5, -3.5),
+        Vector2::new(-14.5, 14.5),
     ]);
+
+    // Angled filler neck & screw cap on upper-left chamfer.
+    let spout_pts = PackedVector2Array::from(&[
+        Vector2::new(-13.5, -5.0),
+        Vector2::new(-17.8, -10.8),
+        Vector2::new(-13.0, -15.6),
+        Vector2::new(-7.2, -11.3),
+    ]);
+
+    let cap_pts = PackedVector2Array::from(&[
+        Vector2::new(-19.2, -11.4),
+        Vector2::new(-13.6, -17.0),
+        Vector2::new(-11.4, -14.8),
+        Vector2::new(-17.0, -9.2),
+    ]);
+
+    // Crisp outer white outline wrapping both canister body and spout/cap so it pops everywhere.
+    if with_outer_outline {
+        let mut body_out = Line2D::new_alloc();
+        body_out.set_default_color(Color::WHITE);
+        body_out.set_width(4.2);
+        body_out.set_closed(true);
+        body_out.set_points(&body_pts);
+        parent.add_child(&body_out);
+
+        let mut spout_out = Line2D::new_alloc();
+        spout_out.set_default_color(Color::WHITE);
+        spout_out.set_width(4.0);
+        spout_out.set_closed(true);
+        spout_out.set_points(&spout_pts);
+        parent.add_child(&spout_out);
+
+        let mut cap_out = Line2D::new_alloc();
+        cap_out.set_default_color(Color::WHITE);
+        cap_out.set_width(4.0);
+        cap_out.set_closed(true);
+        cap_out.set_points(&cap_pts);
+        parent.add_child(&cap_out);
+    }
+
+    let mut spout = Polygon2D::new_alloc();
+    spout.set_color(Color::BLACK);
+    spout.set_polygon(&spout_pts);
+    parent.add_child(&spout);
+
+    let mut cap = Polygon2D::new_alloc();
+    cap.set_color(Color::BLACK);
+    cap.set_polygon(&cap_pts);
+    parent.add_child(&cap);
+
+    // Thin white cap collar separator line.
+    let mut collar = Line2D::new_alloc();
+    collar.set_default_color(Color::WHITE);
+    collar.set_width(1.3);
+    collar.set_points(&PackedVector2Array::from(&[
+        Vector2::new(-16.2, -9.6),
+        Vector2::new(-11.8, -14.0),
+    ]));
+    parent.add_child(&collar);
 
     let mut body = Polygon2D::new_alloc();
     body.set_color(Color::BLACK);
     body.set_polygon(&body_pts);
     parent.add_child(&body);
 
-    // Angled pour spout & cap on upper-left shoulder.
-    let mut spout = Polygon2D::new_alloc();
-    spout.set_color(Color::BLACK);
-    spout.set_polygon(&PackedVector2Array::from(&[
-        Vector2::new(-13.0, -6.0),
-        Vector2::new(-18.0, -14.0),
-        Vector2::new(-14.0, -18.0),
-        Vector2::new(-7.0, -11.0),
-    ]));
-    parent.add_child(&spout);
-
-    if with_outer_outline {
-        let mut outline = Line2D::new_alloc();
-        outline.set_default_color(Color::WHITE);
-        outline.set_width(1.8);
-        outline.set_closed(true);
-        outline.set_points(&body_pts);
-        parent.add_child(&outline);
-    }
-
-    // White hollow carry handle slot near top-right.
+    // Sculpted white carry handle cutout near upper-right bridge.
     let mut handle = Polygon2D::new_alloc();
     handle.set_color(Color::WHITE);
     handle.set_polygon(&PackedVector2Array::from(&[
-        Vector2::new(-1.0, -11.0),
-        Vector2::new(9.0, -11.0),
-        Vector2::new(9.0, -6.0),
-        Vector2::new(-1.0, -6.0),
+        Vector2::new(-1.5, -11.5),
+        Vector2::new(9.5, -11.5),
+        Vector2::new(10.5, -10.5),
+        Vector2::new(10.5, -7.2),
+        Vector2::new(9.5, -6.2),
+        Vector2::new(-1.5, -6.2),
+        Vector2::new(-2.5, -7.2),
+        Vector2::new(-2.5, -10.5),
     ]));
     parent.add_child(&handle);
 
-    // Classic jerrycan X-rib embossing in crisp white.
-    for (a, b) in [
-        (Vector2::new(-8.5, -1.0), Vector2::new(8.5, 12.0)),
-        (Vector2::new(8.5, -1.0), Vector2::new(-8.5, 12.0)),
-    ] {
-        let mut rib = Line2D::new_alloc();
-        rib.set_default_color(Color::WHITE);
-        rib.set_width(2.0);
-        rib.set_points(&PackedVector2Array::from(&[a, b]));
-        parent.add_child(&rib);
+    // Crisp recessed white inner panel rim framing the emblem.
+    let mut inner_frame = Line2D::new_alloc();
+    inner_frame.set_default_color(Color::from_rgba(1.0, 1.0, 1.0, 0.85));
+    inner_frame.set_width(1.3);
+    inner_frame.set_closed(true);
+    inner_frame.set_points(&PackedVector2Array::from(&[
+        Vector2::new(-10.0, -2.5),
+        Vector2::new(10.0, -2.5),
+        Vector2::new(10.5, -1.5),
+        Vector2::new(10.5, 13.0),
+        Vector2::new(9.5, 14.0),
+        Vector2::new(-9.5, 14.0),
+        Vector2::new(-10.5, 13.0),
+        Vector2::new(-10.5, -1.5),
+    ]));
+    parent.add_child(&inner_frame);
+
+    // Iconic clean white liquid fuel droplet emblem centered inside the canister panel.
+    let mut drop_pts = Vec::with_capacity(17);
+    drop_pts.push(Vector2::new(0.0, -0.4)); // Sharp top tip of droplet
+    drop_pts.push(Vector2::new(3.3, 3.8));
+    for i in 0..=12 {
+        let a = -0.25 + (i as f32 / 12.0) * (std::f32::consts::PI + 0.50);
+        drop_pts.push(Vector2::new(a.cos() * 4.8, 7.2 + a.sin() * 4.8));
     }
+    drop_pts.push(Vector2::new(-3.3, 3.8));
+    let mut droplet = Polygon2D::new_alloc();
+    droplet.set_color(Color::WHITE);
+    droplet.set_polygon(&PackedVector2Array::from(drop_pts.as_slice()));
+    parent.add_child(&droplet);
+
+    // Subtle tiny black specular inner curve inside the droplet for extra crispness.
+    let mut gleam = Line2D::new_alloc();
+    gleam.set_default_color(Color::BLACK);
+    gleam.set_width(1.2);
+    gleam.set_points(&PackedVector2Array::from(&[
+        Vector2::new(-2.2, 6.2),
+        Vector2::new(-2.3, 8.2),
+        Vector2::new(-1.0, 9.6),
+    ]));
+    parent.add_child(&gleam);
 }

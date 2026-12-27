@@ -155,7 +155,7 @@ pub fn build_simple_ornate_button(
     btn.add_theme_color_override("font_color", Color::WHITE);
     btn.add_theme_color_override("font_hover_color", Color::WHITE);
     btn.add_theme_color_override("font_pressed_color", Color::from_rgba(0.86, 0.87, 0.90, 1.0));
-    btn.add_theme_color_override("font_disabled_color", Color::from_rgba(0.74, 0.76, 0.80, 0.85));
+    btn.add_theme_color_override("font_disabled_color", Color::WHITE);
     btn.add_theme_color_override("font_outline_color", Color::from_rgba(0.05, 0.06, 0.08, 0.9));
     btn.add_theme_constant_override("outline_size", 3);
 
@@ -267,17 +267,17 @@ fn render_ornate_button_texture(
     let wing_margin = if full_winged { hf * 0.36 } else { 4.0 };
     let v_margin = if full_winged { hf * 0.13 } else { 4.0 };
 
-    // Outer metallic frame half-extents (before pointed end caps)
+    // Outer metallic frame half-extents (sharp 0px corners for the simpler selector buttons!)
     let frame_hx = (cx - wing_margin).max(12.0);
     let frame_hy = (cy - v_margin).max(8.0);
-    let frame_r = if full_winged { frame_hy * 0.52 } else { frame_hy * 0.42 };
+    let frame_r = if full_winged { frame_hy * 0.52 } else { 0.0 };
 
     // Inner glossy pill half-extents
-    let inset_x = if full_winged { frame_hy * 0.36 } else { 8.0 };
+    let inset_x = if full_winged { frame_hy * 0.36 } else { 7.5 };
     let inset_y = if full_winged { frame_hy * 0.20 } else { 6.5 };
     let inner_hx = (frame_hx - inset_x).max(6.0);
     let inner_hy = (frame_hy - inset_y).max(5.0);
-    let inner_r = if full_winged { inner_hy * 0.45 } else { inner_hy * 0.32 };
+    let inner_r = if full_winged { inner_hy * 0.45 } else { 0.0 };
 
     // Gem centers (in mirrored positive-x space)
     let gem_x = frame_hx + frame_hy * 0.14;

@@ -47,19 +47,33 @@ impl GameplayHud {
 
         let bold_font = build_bold_ui_font();
 
-        // Top-left: borderless fuel tank symbol + borderless fuel progress meter (no white/black outline).
+        // Top-left: outlined fuel canister icon + outlined fuel capacity progress bar.
         let mut fuel_icon = Node2D::new_alloc();
         fuel_icon.set_name("FuelHudIcon");
         fuel_icon.set_position(Vector2::new(36.0, 32.0));
-        fuel_icon.set_scale(Vector2::new(0.75, 0.75));
-        build_jerrycan_visual(&mut fuel_icon, false);
+        fuel_icon.set_scale(Vector2::new(0.78, 0.78));
+        build_jerrycan_visual(&mut fuel_icon, true);
         layer.add_child(&fuel_icon);
+
+        let mut fuel_outer_white = ColorRect::new_alloc();
+        fuel_outer_white.set_name("FuelOuterWhite");
+        fuel_outer_white.set_position(Vector2::new(60.0, 20.0));
+        fuel_outer_white.set_size(Vector2::new(FUEL_BAR_WIDTH + 8.0, 24.0));
+        fuel_outer_white.set_color(Color::WHITE);
+        layer.add_child(&fuel_outer_white);
+
+        let mut fuel_border = ColorRect::new_alloc();
+        fuel_border.set_name("FuelBorder");
+        fuel_border.set_position(Vector2::new(62.0, 22.0));
+        fuel_border.set_size(Vector2::new(FUEL_BAR_WIDTH + 4.0, 20.0));
+        fuel_border.set_color(Color::BLACK);
+        layer.add_child(&fuel_border);
 
         let mut fuel_track = ColorRect::new_alloc();
         fuel_track.set_name("FuelTrack");
         fuel_track.set_position(Vector2::new(64.0, 24.0));
         fuel_track.set_size(Vector2::new(FUEL_BAR_WIDTH, 16.0));
-        fuel_track.set_color(Color::from_rgba(1.0, 1.0, 1.0, 0.72));
+        fuel_track.set_color(Color::WHITE);
         layer.add_child(&fuel_track);
 
         let mut fuel_fill = ColorRect::new_alloc();
@@ -69,22 +83,41 @@ impl GameplayHud {
         fuel_fill.set_color(Color::BLACK);
         layer.add_child(&fuel_fill);
 
-        // Top-right row: [Coins]   [Score]   [Distance]   [Transparent Pause Button]
+        // Top-right row: [$ Coins]   [Score]   [Distance]   [Transparent Pause Button]
         let mut top_right = HBoxContainer::new_alloc();
         top_right.set_name("TopRightBar");
         top_right.set_anchors_preset(LayoutPreset::TOP_RIGHT);
         top_right.set_offset(Side::LEFT, -640.0);
-        top_right.set_offset(Side::TOP, 14.0);
+        top_right.set_offset(Side::TOP, 12.0);
         top_right.set_offset(Side::RIGHT, -18.0);
-        top_right.set_offset(Side::BOTTOM, 58.0);
+        top_right.set_offset(Side::BOTTOM, 60.0);
         top_right.set_alignment(AlignmentMode::END);
         top_right.add_theme_constant_override("separation", 22);
         top_right.set_mouse_filter(MouseFilter::IGNORE);
 
-        // Current-run coins with dollar symbol (positioned directly left of Score).
+        // Current-run coins with larger dollar sign (positioned directly left of Score).
+        let mut coins_group = HBoxContainer::new_alloc();
+        coins_group.set_name("HudCoinsGroup");
+        coins_group.set_alignment(AlignmentMode::CENTER);
+        coins_group.add_theme_constant_override("separation", 1);
+        coins_group.set_v_size_flags(SizeFlags::SHRINK_CENTER);
+        coins_group.set_mouse_filter(MouseFilter::IGNORE);
+
+        let mut dollar_label = Label::new_alloc();
+        dollar_label.set_name("HudDollarLabel");
+        dollar_label.set_text("$");
+        dollar_label.set_vertical_alignment(VerticalAlignment::CENTER);
+        dollar_label.set_v_size_flags(SizeFlags::SHRINK_CENTER);
+        dollar_label.add_theme_font_override("font", &bold_font);
+        dollar_label.add_theme_font_size_override("font_size", 35);
+        dollar_label.add_theme_color_override("font_color", Color::BLACK);
+        dollar_label.add_theme_color_override("font_outline_color", Color::WHITE);
+        dollar_label.add_theme_constant_override("outline_size", HUD_TEXT_OUTLINE_SIZE);
+        coins_group.add_child(&dollar_label);
+
         let mut coins_label = Label::new_alloc();
         coins_label.set_name("CoinsLabel");
-        coins_label.set_text("$0");
+        coins_label.set_text("0");
         coins_label.set_vertical_alignment(VerticalAlignment::CENTER);
         coins_label.set_v_size_flags(SizeFlags::SHRINK_CENTER);
         coins_label.add_theme_font_override("font", &bold_font);
@@ -92,7 +125,8 @@ impl GameplayHud {
         coins_label.add_theme_color_override("font_color", Color::BLACK);
         coins_label.add_theme_color_override("font_outline_color", Color::WHITE);
         coins_label.add_theme_constant_override("outline_size", HUD_TEXT_OUTLINE_SIZE);
-        top_right.add_child(&coins_label);
+        coins_group.add_child(&coins_label);
+        top_right.add_child(&coins_group);
 
         let mut score_label = Label::new_alloc();
         score_label.set_name("ScoreLabel");
@@ -108,7 +142,7 @@ impl GameplayHud {
 
         let mut distance_label = Label::new_alloc();
         distance_label.set_name("DistanceLabel");
-        distance_label.set_text("0 m");
+        distance_label.set_text("0m");
         distance_label.set_vertical_alignment(VerticalAlignment::CENTER);
         distance_label.set_v_size_flags(SizeFlags::SHRINK_CENTER);
         distance_label.add_theme_font_override("font", &bold_font);
@@ -187,9 +221,9 @@ impl GameplayHud {
         score: i32,
         distance_m: f32,
     ) {
-        self.coins_label.set_text(&format!("${run_coins}"));
+        self.coins_label.set_text(&format!("{run_coins}"));
         self.score_label.set_text(&format!("{score}"));
-        self.distance_label.set_text(&format!("{distance_m:.0} m"));
+        self.distance_label.set_text(&format!("{distance_m:.0}m"));
         self.fuel_fill
             .set_size(Vector2::new(FUEL_BAR_WIDTH * fuel_ratio.clamp(0.0, 1.0), 16.0));
 

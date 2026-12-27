@@ -115,21 +115,34 @@ impl HomeScreen {
 
         root.add_child(&left_dock);
 
-        // --- Top-Right: Persistent total coins saved in local storage ($ symbol) ---
+        // --- Top-Right: Persistent total coins saved in local storage (larger $ symbol) ---
         let bold_font = build_bold_ui_font();
         let mut coins_bar = HBoxContainer::new_alloc();
         coins_bar.set_name("HomeCoinsBar");
         coins_bar.set_anchors_preset(LayoutPreset::TOP_RIGHT);
-        coins_bar.set_offset(Side::LEFT, -340.0);
-        coins_bar.set_offset(Side::TOP, 16.0);
+        coins_bar.set_offset(Side::LEFT, -360.0);
+        coins_bar.set_offset(Side::TOP, 12.0);
         coins_bar.set_offset(Side::RIGHT, -26.0);
-        coins_bar.set_offset(Side::BOTTOM, 58.0);
+        coins_bar.set_offset(Side::BOTTOM, 62.0);
         coins_bar.set_alignment(AlignmentMode::END);
+        coins_bar.add_theme_constant_override("separation", 1);
         coins_bar.set_mouse_filter(MouseFilter::IGNORE);
+
+        let mut dollar_label = Label::new_alloc();
+        dollar_label.set_name("HomeDollarLabel");
+        dollar_label.set_text("$");
+        dollar_label.set_vertical_alignment(VerticalAlignment::CENTER);
+        dollar_label.set_v_size_flags(SizeFlags::SHRINK_CENTER);
+        dollar_label.add_theme_font_override("font", &bold_font);
+        dollar_label.add_theme_font_size_override("font_size", 38);
+        dollar_label.add_theme_color_override("font_color", Color::BLACK);
+        dollar_label.add_theme_color_override("font_outline_color", Color::WHITE);
+        dollar_label.add_theme_constant_override("outline_size", 5);
+        coins_bar.add_child(&dollar_label);
 
         let mut coins_label = Label::new_alloc();
         coins_label.set_name("HomeCoinsLabel");
-        coins_label.set_text("$0");
+        coins_label.set_text("0");
         coins_label.set_vertical_alignment(VerticalAlignment::CENTER);
         coins_label.set_v_size_flags(SizeFlags::SHRINK_CENTER);
         coins_label.add_theme_font_override("font", &bold_font);
@@ -177,7 +190,7 @@ impl HomeScreen {
     }
 
     pub fn set_total_coins(&mut self, total: i64) {
-        self.coins_label.set_text(&format!("${total}"));
+        self.coins_label.set_text(&format!("{total}"));
     }
 
     pub fn set_sound_muted(&mut self, muted: bool) {
@@ -207,15 +220,11 @@ impl HomeScreen {
             Vector2::new(PHOTO_W, PHOTO_H),
         );
 
-        // Vehicle SELECT / SELECTED state
+        // Vehicle SELECT / SELECTED state (keep text crisp bright white — no fading!)
         self.vehicle_select_btn
             .set_text(if vehicle_is_selected { "SELECTED" } else { "SELECT" });
         self.vehicle_select_btn.set_disabled(vehicle_is_selected);
-        self.vehicle_select_btn.set_modulate(if vehicle_is_selected {
-            Color::from_rgba(0.84, 0.86, 0.90, 0.86)
-        } else {
-            Color::WHITE
-        });
+        self.vehicle_select_btn.set_modulate(Color::WHITE);
 
         // Scene SELECT / SELECTED / Locked state
         self.scene_lock_overlay.set_visible(preview_scene_locked);
@@ -228,8 +237,6 @@ impl HomeScreen {
         self.scene_select_btn.set_disabled(scene_btn_disabled);
         self.scene_select_btn.set_modulate(if preview_scene_locked {
             Color::from_rgba(1.0, 1.0, 1.0, 0.42)
-        } else if scene_is_selected {
-            Color::from_rgba(0.84, 0.86, 0.90, 0.86)
         } else {
             Color::WHITE
         });
