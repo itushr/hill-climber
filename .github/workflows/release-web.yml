@@ -138,7 +138,26 @@ jobs:
           rm -rf web
           mkdir -p web
           touch web/.gdignore
+          set +e
           "$GODOT_BIN" --headless --path . --export-release "Web" web/index.html
+          export_status=$?
+          set -e
+
+          if [ "$export_status" -ne 0 ] && [ "$export_status" -ne 134 ]; then
+            exit "$export_status"
+          fi
+
+          if [ ! -s web/index.html ] || [ ! -s web/index.js ] || [ ! -s web/index.wasm ] || [ ! -s web/index.pck ] \
+            || ! printf '\0asm' | cmp -n 4 - web/index.wasm \
+            || ! printf 'GDPC' | cmp -n 4 - web/index.pck; then
+            echo "Godot did not produce a complete, valid Web export (exit status $export_status)." >&2
+            exit 1
+          fi
+
+          if [ "$export_status" -eq 134 ]; then
+            echo "Godot aborted during shutdown after producing a complete Web export; continuing."
+          fi
+
           rm -f web/.gdignore web/index.png web/index.icon.png web/index.apple-touch-icon.png web/*.import
           ls -lh web/
 
