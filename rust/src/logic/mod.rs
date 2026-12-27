@@ -1,5 +1,6 @@
 pub mod audio_system;
 pub mod camera_controller;
+pub mod coin_system;
 pub mod fuel_system;
 pub mod input_handler;
 pub mod score_system;

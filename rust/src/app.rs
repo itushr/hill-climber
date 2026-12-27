@@ -3,6 +3,7 @@ use godot::prelude::*;
 
 use crate::logic::audio_system::AudioSystem;
 use crate::logic::camera_controller::CameraController;
+use crate::logic::coin_system::CoinSystem;
 use crate::logic::fuel_system::FuelSystem;
 use crate::logic::input_handler::InputHandler;
 use crate::logic::score_system::ScoreSystem;
@@ -49,6 +50,7 @@ pub struct TekdiGame {
     camera: Option<CameraController>,
     audio: Option<AudioSystem>,
     fuel: FuelSystem,
+    coins: CoinSystem,
     score: ScoreSystem,
     input: InputHandler,
     home_screen: Option<HomeScreen>,
@@ -84,6 +86,7 @@ impl INode2D for TekdiGame {
                 default_vehicle.physics.fuel_drain_throttle,
                 default_scene.physics.fuel_interval_px,
             ),
+            coins: CoinSystem::new(),
             score: ScoreSystem::new(),
             input: InputHandler::new(),
             home_screen: None,
@@ -98,6 +101,7 @@ impl INode2D for TekdiGame {
 
     fn ready(&mut self) {
         self.base_mut().set_process_mode(ProcessMode::ALWAYS);
+        self.coins.load_persistent_coins();
         self.rebuild_backdrop();
 
         let scene_cfg = self.selected_scene.config();
@@ -370,6 +374,16 @@ impl TekdiGame {
     }
 
     #[func]
+    pub fn get_run_coins(&self) -> i64 {
+        self.coins.run_coins()
+    }
+
+    #[func]
+    pub fn get_total_coins(&self) -> i64 {
+        self.coins.total_coins()
+    }
+
+    #[func]
     pub fn get_distance_meters(&self) -> f32 {
         self.distance_m
     }
@@ -480,6 +494,7 @@ impl TekdiGame {
             vehicle_cfg.physics.fuel_drain_throttle,
             scene_cfg.physics.fuel_interval_px,
         );
+        self.coins.reset_run();
 
         let surface_y = if is_water {
             self.water
@@ -520,6 +535,14 @@ impl TekdiGame {
                             |x| water.sample_height(x),
                             true,
                         );
+                        self.coins.update_pickups(
+                            0.0,
+                            &mut world_root,
+                            SPAWN_X,
+                            |x| water.sample_height(x),
+                            None,
+                            true,
+                        );
                     }
                 } else {
                     self.fuel.update_pickups(
@@ -527,6 +550,14 @@ impl TekdiGame {
                         SPAWN_X,
                         scene_cfg.physics.sample_height,
                         scene_cfg.physics.sample_ceiling,
+                    );
+                    self.coins.update_pickups(
+                        0.0,
+                        &mut world_root,
+                        SPAWN_X,
+                        |x| (scene_cfg.physics.sample_height)(x),
+                        scene_cfg.physics.sample_ceiling,
+                        false,
                     );
                 }
             }
@@ -570,6 +601,7 @@ impl TekdiGame {
                 self.selected_scene.config(),
                 !self.selected_vehicle.is_allowed_in(self.selected_scene),
             );
+            home.set_total_coins(self.coins.total_coins());
             home.set_visible(true);
         }
     }
@@ -605,7 +637,13 @@ impl TekdiGame {
         if let Some(hud) = self.hud.as_mut() {
             hud.clear_popups();
             hud.set_visible(true);
-            hud.update(0.0, self.fuel.ratio(), self.score.score(), self.distance_m);
+            hud.update(
+                0.0,
+                self.fuel.ratio(),
+                self.coins.run_coins(),
+                self.score.score(),
+                self.distance_m,
+            );
         }
     }
 
@@ -720,6 +758,7 @@ impl TekdiGame {
 
         if events.flips_completed_now > 0 {
             let awards = self.score.record_flips(events.flips_completed_now);
+            self.coins.add_coins((events.flips_completed_now as i64) * 1000);
             let combo = self.score.current_combo();
             if let Some(hud) = self.hud.as_mut() {
                 for pts in awards {
@@ -809,6 +848,7 @@ impl TekdiGame {
         }
 
         let scene_cfg = self.selected_scene.config();
+        let mut collected_coins = Vec::new();
         if let Some(mut world_root) = self.world_root.clone() {
             if scene_cfg.physics.is_water {
                 if let Some(water) = self.water.as_ref() {
@@ -816,6 +856,14 @@ impl TekdiGame {
                         &mut world_root,
                         chassis_pos.x,
                         |x| water.sample_height(x),
+                        true,
+                    );
+                    collected_coins = self.coins.update_pickups(
+                        dt,
+                        &mut world_root,
+                        chassis_pos.x,
+                        |x| water.sample_height(x),
+                        None,
                         true,
                     );
                 }
@@ -826,6 +874,20 @@ impl TekdiGame {
                     scene_cfg.physics.sample_height,
                     scene_cfg.physics.sample_ceiling,
                 );
+                collected_coins = self.coins.update_pickups(
+                    dt,
+                    &mut world_root,
+                    chassis_pos.x,
+                    |x| (scene_cfg.physics.sample_height)(x),
+                    scene_cfg.physics.sample_ceiling,
+                    false,
+                );
+            }
+        }
+
+        if let Some(&last_coin) = collected_coins.last() {
+            if let Some(audio) = self.audio.as_mut() {
+                audio.play_coin_pickup(last_coin);
             }
         }
 
@@ -834,7 +896,13 @@ impl TekdiGame {
         }
 
         if let Some(hud) = self.hud.as_mut() {
-            hud.update(dt, self.fuel.ratio(), self.score.score(), self.distance_m);
+            hud.update(
+                dt,
+                self.fuel.ratio(),
+                self.coins.run_coins(),
+                self.score.score(),
+                self.distance_m,
+            );
         }
     }
 

@@ -1,7 +1,7 @@
 use godot::builtin::Side;
 use godot::classes::{
-    Button, CanvasLayer, ColorRect, Control, Font, FontVariation, HBoxContainer, Label, Node2D,
-    StyleBox, StyleBoxEmpty, SystemFont,
+    Button, CanvasLayer, ColorRect, Control, Font, HBoxContainer, Label, Node2D, StyleBox,
+    StyleBoxEmpty,
     box_container::AlignmentMode,
     control::{FocusMode, LayoutPreset, MouseFilter, SizeFlags},
     node::ProcessMode,
@@ -9,10 +9,13 @@ use godot::classes::{
 use godot::global::{HorizontalAlignment, VerticalAlignment};
 use godot::prelude::*;
 
+use crate::logic::coin_system::{build_bold_ui_font, build_hud_coin_icon};
 use crate::logic::fuel_system::build_jerrycan_visual;
 
 const FUEL_BAR_WIDTH: f32 = 220.0;
 const POPUP_LIFETIME: f32 = 1.15;
+/// Thick white outline matching the pause button's crisp white border.
+const HUD_TEXT_OUTLINE_SIZE: i32 = 5;
 
 struct FloatingPopup {
     label: Gd<Label>,
@@ -21,14 +24,15 @@ struct FloatingPopup {
 
 /// Minimal in-game HUD:
 /// - Top-left: borderless fuel tank symbol + borderless fuel capacity meter.
-/// - Top-right: bold score, bold distance ("xyz m"), and transparent borderless pause button,
-///   all with a thin crisp white stroke.
+/// - Top-right: current-run coins (left of score), bold score, bold distance ("xyz m"),
+///   and transparent borderless pause button, all with matching crisp white stroke.
 /// - Center-top floating `+score` popups on flips.
 pub struct GameplayHud {
     layer: Gd<CanvasLayer>,
     popup_root: Gd<Control>,
     bold_font: Gd<Font>,
     fuel_fill: Gd<ColorRect>,
+    coins_label: Gd<Label>,
     score_label: Gd<Label>,
     distance_label: Gd<Label>,
     popups: Vec<FloatingPopup>,
@@ -41,20 +45,7 @@ impl GameplayHud {
         layer.set_layer(10);
         layer.set_process_mode(ProcessMode::ALWAYS);
 
-        let mut sys_font = SystemFont::new_gd();
-        sys_font.set_font_names(&PackedStringArray::from(&[
-            GString::from("DejaVu Sans"),
-            GString::from("Liberation Sans"),
-            GString::from("Noto Sans"),
-            GString::from("Ubuntu"),
-            GString::from("Sans"),
-            GString::from("Arial"),
-        ]));
-        sys_font.set_font_weight(800);
-        let mut bold_var = FontVariation::new_gd();
-        bold_var.set_base_font(&sys_font);
-        bold_var.set_variation_embolden(0.28);
-        let bold_font: Gd<Font> = bold_var.upcast();
+        let bold_font = build_bold_ui_font();
 
         // Top-left: borderless fuel tank symbol + borderless fuel progress meter (no white/black outline).
         let mut fuel_icon = Node2D::new_alloc();
@@ -78,17 +69,48 @@ impl GameplayHud {
         fuel_fill.set_color(Color::BLACK);
         layer.add_child(&fuel_fill);
 
-        // Top-right row: [Score]   [Distance]   [Transparent Pause Button]
+        // Top-right row: [Coins]   [Score]   [Distance]   [Transparent Pause Button]
         let mut top_right = HBoxContainer::new_alloc();
         top_right.set_name("TopRightBar");
         top_right.set_anchors_preset(LayoutPreset::TOP_RIGHT);
-        top_right.set_offset(Side::LEFT, -420.0);
+        top_right.set_offset(Side::LEFT, -640.0);
         top_right.set_offset(Side::TOP, 14.0);
         top_right.set_offset(Side::RIGHT, -18.0);
         top_right.set_offset(Side::BOTTOM, 58.0);
         top_right.set_alignment(AlignmentMode::END);
         top_right.add_theme_constant_override("separation", 22);
         top_right.set_mouse_filter(MouseFilter::IGNORE);
+
+        // Current-run coins group (positioned directly left of Score).
+        let mut coins_group = HBoxContainer::new_alloc();
+        coins_group.set_name("HudCoinsGroup");
+        coins_group.set_alignment(AlignmentMode::CENTER);
+        coins_group.add_theme_constant_override("separation", 8);
+        coins_group.set_v_size_flags(SizeFlags::SHRINK_CENTER);
+        coins_group.set_mouse_filter(MouseFilter::IGNORE);
+
+        let mut coin_slot = Control::new_alloc();
+        coin_slot.set_custom_minimum_size(Vector2::new(26.0, 26.0));
+        coin_slot.set_v_size_flags(SizeFlags::SHRINK_CENTER);
+        coin_slot.set_mouse_filter(MouseFilter::IGNORE);
+        let mut coin_icon = Node2D::new_alloc();
+        coin_icon.set_position(Vector2::new(13.0, 13.0));
+        build_hud_coin_icon(&mut coin_icon, 10.5);
+        coin_slot.add_child(&coin_icon);
+        coins_group.add_child(&coin_slot);
+
+        let mut coins_label = Label::new_alloc();
+        coins_label.set_name("CoinsLabel");
+        coins_label.set_text("0");
+        coins_label.set_vertical_alignment(VerticalAlignment::CENTER);
+        coins_label.set_v_size_flags(SizeFlags::SHRINK_CENTER);
+        coins_label.add_theme_font_override("font", &bold_font);
+        coins_label.add_theme_font_size_override("font_size", 26);
+        coins_label.add_theme_color_override("font_color", Color::BLACK);
+        coins_label.add_theme_color_override("font_outline_color", Color::WHITE);
+        coins_label.add_theme_constant_override("outline_size", HUD_TEXT_OUTLINE_SIZE);
+        coins_group.add_child(&coins_label);
+        top_right.add_child(&coins_group);
 
         let mut score_label = Label::new_alloc();
         score_label.set_name("ScoreLabel");
@@ -99,7 +121,7 @@ impl GameplayHud {
         score_label.add_theme_font_size_override("font_size", 26);
         score_label.add_theme_color_override("font_color", Color::BLACK);
         score_label.add_theme_color_override("font_outline_color", Color::WHITE);
-        score_label.add_theme_constant_override("outline_size", 2);
+        score_label.add_theme_constant_override("outline_size", HUD_TEXT_OUTLINE_SIZE);
         top_right.add_child(&score_label);
 
         let mut distance_label = Label::new_alloc();
@@ -111,7 +133,7 @@ impl GameplayHud {
         distance_label.add_theme_font_size_override("font_size", 26);
         distance_label.add_theme_color_override("font_color", Color::BLACK);
         distance_label.add_theme_color_override("font_outline_color", Color::WHITE);
-        distance_label.add_theme_constant_override("outline_size", 2);
+        distance_label.add_theme_constant_override("outline_size", HUD_TEXT_OUTLINE_SIZE);
         top_right.add_child(&distance_label);
 
         let pause_btn = build_transparent_pause_button(on_pause);
@@ -133,6 +155,7 @@ impl GameplayHud {
             popup_root,
             bold_font,
             fuel_fill,
+            coins_label,
             score_label,
             distance_label,
             popups: Vec::new(),
@@ -165,7 +188,7 @@ impl GameplayHud {
         lbl.add_theme_font_size_override("font_size", 32);
         lbl.add_theme_color_override("font_color", Color::BLACK);
         lbl.add_theme_color_override("font_outline_color", Color::WHITE);
-        lbl.add_theme_constant_override("outline_size", 2);
+        lbl.add_theme_constant_override("outline_size", HUD_TEXT_OUTLINE_SIZE);
 
         self.popup_root.add_child(&lbl);
         self.popups.push(FloatingPopup {
@@ -174,7 +197,15 @@ impl GameplayHud {
         });
     }
 
-    pub fn update(&mut self, dt: f32, fuel_ratio: f32, score: i32, distance_m: f32) {
+    pub fn update(
+        &mut self,
+        dt: f32,
+        fuel_ratio: f32,
+        run_coins: i64,
+        score: i32,
+        distance_m: f32,
+    ) {
+        self.coins_label.set_text(&format!("{run_coins}"));
         self.score_label.set_text(&format!("{score}"));
         self.distance_label.set_text(&format!("{distance_m:.0} m"));
         self.fuel_fill
@@ -220,11 +251,11 @@ fn build_transparent_pause_button(on_pause: Callable) -> Gd<Button> {
     btn.add_theme_stylebox_override("focus", &empty);
     btn.connect("pressed", &on_pause);
 
-    // Bold black pause bars with thin 1px white stroke matching Score & Distance.
+    // Bold black pause bars with crisp 1.5px white stroke matching Coins, Score & Distance.
     for x in [8.5_f32, 20.5_f32] {
         let mut outline = ColorRect::new_alloc();
-        outline.set_position(Vector2::new(x - 1.0, 7.0));
-        outline.set_size(Vector2::new(8.0, 22.0));
+        outline.set_position(Vector2::new(x - 1.5, 6.5));
+        outline.set_size(Vector2::new(9.0, 23.0));
         outline.set_color(Color::WHITE);
         outline.set_mouse_filter(MouseFilter::IGNORE);
         btn.add_child(&outline);

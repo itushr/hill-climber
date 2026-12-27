@@ -20,6 +20,7 @@ const SAMPLE_RATE: i32 = 44_100;
 pub struct AudioSystem {
     shutter_player: Gd<AudioStreamPlayer>,
     flip_player: Gd<AudioStreamPlayer>,
+    coin_player: Gd<AudioStreamPlayer>,
     splash_player: Gd<AudioStreamPlayer>,
     engine_player: Gd<AudioStreamPlayer>,
     rotor_player: Gd<AudioStreamPlayer>,
@@ -42,6 +43,13 @@ impl AudioSystem {
         flip_player.set_volume_db(-4.0);
         flip_player.set_stream(&synthesize_flip_chime().upcast::<AudioStream>());
         parent.add_child(&flip_player);
+
+        let mut coin_player = AudioStreamPlayer::new_alloc();
+        coin_player.set_name("CoinPickupAudioPlayer");
+        coin_player.set_process_mode(ProcessMode::ALWAYS);
+        coin_player.set_volume_db(-6.0);
+        coin_player.set_stream(&synthesize_coin_clink().upcast::<AudioStream>());
+        parent.add_child(&coin_player);
 
         let mut splash_player = AudioStreamPlayer::new_alloc();
         splash_player.set_name("OarSplashAudioPlayer");
@@ -74,6 +82,7 @@ impl AudioSystem {
         Self {
             shutter_player,
             flip_player,
+            coin_player,
             splash_player,
             engine_player,
             rotor_player,
@@ -89,6 +98,17 @@ impl AudioSystem {
 
     pub fn play_oar_splash(&mut self) {
         self.splash_player.play();
+    }
+
+    pub fn play_coin_pickup(&mut self, value: i32) {
+        let pitch = match value {
+            10 => 1.0,
+            20 => 1.08,
+            50 => 1.18,
+            _ => 1.30,
+        };
+        self.coin_player.set_pitch_scale(pitch);
+        self.coin_player.play();
     }
 
     pub fn play_flip_score(&mut self, combo: i32) {
@@ -482,6 +502,38 @@ fn synthesize_camera_shutter() -> Gd<AudioStreamWav> {
         };
 
         let sample = ((click1 + click2) * 0.85).clamp(-1.0, 1.0);
+        let pcm = (sample * i16::MAX as f32) as i16;
+        bytes.extend_from_slice(&pcm.to_le_bytes());
+    }
+
+    let mut wav = AudioStreamWav::new_gd();
+    wav.set_format(Format::FORMAT_16_BITS);
+    wav.set_mix_rate(SAMPLE_RATE);
+    wav.set_stereo(false);
+    wav.set_data(&PackedByteArray::from(bytes.as_slice()));
+    wav
+}
+
+/// Synthesizes a crisp, bright metallic coin clink sound as 16-bit mono PCM.
+fn synthesize_coin_clink() -> Gd<AudioStreamWav> {
+    let duration_sec = 0.14_f32;
+    let total_samples = (SAMPLE_RATE as f32 * duration_sec) as usize;
+    let mut bytes = Vec::with_capacity(total_samples * 2);
+
+    for i in 0..total_samples {
+        let t = i as f32 / SAMPLE_RATE as f32;
+        let env1 = (t / 0.002).min(1.0) * (-t * 28.0).exp();
+        let p1 = ((TAU * 1318.5 * t).sin() * 0.60 + (TAU * 2637.0 * t).sin() * 0.25) * env1;
+
+        let t2 = t - 0.032;
+        let p2 = if t2 >= 0.0 {
+            let env2 = (t2 / 0.002).min(1.0) * (-t2 * 22.0).exp();
+            ((TAU * 1760.0 * t2).sin() * 0.65 + (TAU * 3520.0 * t2).sin() * 0.22) * env2
+        } else {
+            0.0
+        };
+
+        let sample = ((p1 + p2) * 0.68).clamp(-1.0, 1.0);
         let pcm = (sample * i16::MAX as f32) as i16;
         bytes.extend_from_slice(&pcm.to_le_bytes());
     }

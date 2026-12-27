@@ -9,11 +9,13 @@ use godot::classes::{
 use godot::global::HorizontalAlignment;
 use godot::prelude::*;
 
+use crate::logic::coin_system::build_bold_ui_font;
+
 const FLASH_DURATION: f32 = 0.22;
 
-/// Polaroid-style Game Over overlay displaying the captured final photograph,
-/// "Game Over" heading, final distance and score, and "Tap to continue" below.
-/// Tapping anywhere returns to the Home screen.
+/// Clean photograph-style Game Over overlay displaying the captured final photograph
+/// inside a crisp white print frame, with Score and Distance outside the photograph
+/// and uppercase "TAP TO CONTINUE" below. Tapping anywhere returns to the Home screen.
 pub struct GameOverScreen {
     layer: Gd<CanvasLayer>,
     modal_root: Gd<CenterContainer>,
@@ -50,7 +52,9 @@ impl GameOverScreen {
         outer_col.add_theme_constant_override("separation", 18);
         outer_col.set_mouse_filter(MouseFilter::IGNORE);
 
-        // Outer sharp-cornered white photographic print card.
+        let bold_font = build_bold_ui_font();
+
+        // Outer sharp-cornered white photographic print card (photograph ONLY inside).
         let mut card = PanelContainer::new_alloc();
         card.set_name("GameOverCard");
         card.set_mouse_filter(MouseFilter::IGNORE);
@@ -59,15 +63,10 @@ impl GameOverScreen {
         card_style.set_border_color(Color::BLACK);
         card_style.set_border_width_all(3);
         card_style.set_corner_radius_all(0);
-        card_style.set_content_margin_all(18.0);
+        card_style.set_content_margin_all(16.0);
         card_style.set_shadow_color(Color::from_rgba(0.0, 0.0, 0.0, 0.45));
         card_style.set_shadow_size(18);
         card.add_theme_stylebox_override("panel", &card_style.upcast::<StyleBox>());
-
-        let mut vbox = VBoxContainer::new_alloc();
-        vbox.set_alignment(AlignmentMode::CENTER);
-        vbox.add_theme_constant_override("separation", 12);
-        vbox.set_mouse_filter(MouseFilter::IGNORE);
 
         // Sharp-bordered photograph frame holding the real captured viewport image.
         let mut photo_border = PanelContainer::new_alloc();
@@ -82,41 +81,34 @@ impl GameOverScreen {
 
         let mut photo_rect = TextureRect::new_alloc();
         photo_rect.set_name("CapturedPhoto");
-        photo_rect.set_custom_minimum_size(Vector2::new(440.0, 248.0));
+        photo_rect.set_custom_minimum_size(Vector2::new(460.0, 260.0));
         photo_rect.set_expand_mode(ExpandMode::IGNORE_SIZE);
         photo_rect.set_stretch_mode(StretchMode::KEEP_ASPECT_COVERED);
         photo_rect.set_mouse_filter(MouseFilter::IGNORE);
         photo_border.add_child(&photo_rect);
-        vbox.add_child(&photo_border);
 
-        // "Game Over" title
-        let mut title = Label::new_alloc();
-        title.set_name("GameOverTitle");
-        title.set_text("Game Over");
-        title.set_horizontal_alignment(HorizontalAlignment::CENTER);
-        title.set_mouse_filter(MouseFilter::IGNORE);
-        title.add_theme_font_size_override("font_size", 34);
-        title.add_theme_color_override("font_color", Color::BLACK);
-        vbox.add_child(&title);
+        card.add_child(&photo_border);
+        outer_col.add_child(&card);
 
-        // Distance & Score summary
+        // Score & Distance cleanly OUTSIDE the photograph frame.
         let mut stats_label = Label::new_alloc();
         stats_label.set_name("GameOverStats");
         stats_label.set_horizontal_alignment(HorizontalAlignment::CENTER);
         stats_label.set_mouse_filter(MouseFilter::IGNORE);
-        stats_label.add_theme_font_size_override("font_size", 20);
-        stats_label.add_theme_color_override("font_color", Color::from_rgba(0.14, 0.14, 0.14, 1.0));
-        vbox.add_child(&stats_label);
+        stats_label.add_theme_font_override("font", &bold_font);
+        stats_label.add_theme_font_size_override("font_size", 26);
+        stats_label.add_theme_color_override("font_color", Color::WHITE);
+        stats_label.add_theme_color_override("font_outline_color", Color::BLACK);
+        stats_label.add_theme_constant_override("outline_size", 5);
+        outer_col.add_child(&stats_label);
 
-        card.add_child(&vbox);
-        outer_col.add_child(&card);
-
-        // "Tap to continue" prompt cleanly below the photograph card.
+        // Uppercase "TAP TO CONTINUE" prompt cleanly below stats.
         let mut tap_label = Label::new_alloc();
         tap_label.set_name("TapToContinueLabel");
-        tap_label.set_text("Tap to continue");
+        tap_label.set_text("TAP TO CONTINUE");
         tap_label.set_horizontal_alignment(HorizontalAlignment::CENTER);
         tap_label.set_mouse_filter(MouseFilter::IGNORE);
+        tap_label.add_theme_font_override("font", &bold_font);
         tap_label.add_theme_font_size_override("font_size", 20);
         tap_label.add_theme_color_override("font_color", Color::WHITE);
         tap_label.add_theme_color_override("font_outline_color", Color::BLACK);
@@ -171,7 +163,7 @@ impl GameOverScreen {
             }
         }
         self.stats_label
-            .set_text(&format!("Distance: {distance_m:.0} m    |    Score: {score}"));
+            .set_text(&format!("SCORE: {score}    |    DISTANCE: {distance_m:.0} m"));
         self.flash_remaining = FLASH_DURATION;
         self.shown_elapsed = 0.0;
         self.flash_rect

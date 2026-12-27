@@ -18,6 +18,8 @@ echo "==> Building Rust GDExtension (wasm32-unknown-emscripten, single-threaded 
 
 echo "==> Exporting Godot Web build to $SCRIPT_DIR/web/..."
 mkdir -p "$SCRIPT_DIR/web"
+touch "$SCRIPT_DIR/web/.gdignore"
+rm -f "$SCRIPT_DIR/web/"*.import
 "$GODOT_BIN" --headless --path "$SCRIPT_DIR" --export-release "Web" "$SCRIPT_DIR/web/index.html"
 
 echo "==> Done! Host the '$SCRIPT_DIR/web/' folder on any static web host."

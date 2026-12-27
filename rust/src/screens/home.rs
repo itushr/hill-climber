@@ -10,6 +10,7 @@ use godot::classes::{
 use godot::global::VerticalAlignment;
 use godot::prelude::*;
 
+use crate::logic::coin_system::{build_bold_ui_font, build_hud_coin_icon};
 use crate::scenes::SceneConfig;
 use crate::vehicles::{VehicleConfig, build_vehicle_card_preview, circle_points};
 
@@ -35,6 +36,7 @@ pub struct HomeScreen {
     scene_photo_stage: Gd<Node2D>,
     scene_lock_overlay: Gd<Control>,
     play_button: Gd<Button>,
+    coins_label: Gd<Label>,
 }
 
 impl HomeScreen {
@@ -87,6 +89,42 @@ impl HomeScreen {
 
         root.add_child(&left_dock);
 
+        // --- Top-Right: Persistent total coins saved in local storage ---
+        let bold_font = build_bold_ui_font();
+        let mut coins_bar = HBoxContainer::new_alloc();
+        coins_bar.set_name("HomeCoinsBar");
+        coins_bar.set_anchors_preset(LayoutPreset::TOP_RIGHT);
+        coins_bar.set_offset(Side::LEFT, -320.0);
+        coins_bar.set_offset(Side::TOP, 16.0);
+        coins_bar.set_offset(Side::RIGHT, -26.0);
+        coins_bar.set_offset(Side::BOTTOM, 56.0);
+        coins_bar.set_alignment(AlignmentMode::END);
+        coins_bar.add_theme_constant_override("separation", 8);
+        coins_bar.set_mouse_filter(MouseFilter::IGNORE);
+
+        let mut coin_slot = Control::new_alloc();
+        coin_slot.set_custom_minimum_size(Vector2::new(28.0, 28.0));
+        coin_slot.set_v_size_flags(SizeFlags::SHRINK_CENTER);
+        coin_slot.set_mouse_filter(MouseFilter::IGNORE);
+        let mut coin_icon = Node2D::new_alloc();
+        coin_icon.set_position(Vector2::new(14.0, 14.0));
+        build_hud_coin_icon(&mut coin_icon, 11.5);
+        coin_slot.add_child(&coin_icon);
+        coins_bar.add_child(&coin_slot);
+
+        let mut coins_label = Label::new_alloc();
+        coins_label.set_name("HomeCoinsLabel");
+        coins_label.set_text("0");
+        coins_label.set_vertical_alignment(VerticalAlignment::CENTER);
+        coins_label.set_v_size_flags(SizeFlags::SHRINK_CENTER);
+        coins_label.add_theme_font_override("font", &bold_font);
+        coins_label.add_theme_font_size_override("font_size", 28);
+        coins_label.add_theme_color_override("font_color", Color::BLACK);
+        coins_label.add_theme_color_override("font_outline_color", Color::WHITE);
+        coins_label.add_theme_constant_override("outline_size", 5);
+        coins_bar.add_child(&coins_label);
+        root.add_child(&coins_bar);
+
         // --- Bottom-Right: Tactile in-game PLAY button ---
         let (play_wrap, play_button) = build_in_game_play_button(cb.on_play);
         root.add_child(&play_wrap);
@@ -99,11 +137,16 @@ impl HomeScreen {
             scene_photo_stage,
             scene_lock_overlay,
             play_button,
+            coins_label,
         }
     }
 
     pub fn set_visible(&mut self, visible: bool) {
         self.layer.set_visible(visible);
+    }
+
+    pub fn set_total_coins(&mut self, total: i64) {
+        self.coins_label.set_text(&format!("{total}"));
     }
 
     pub fn refresh(&mut self, vehicle: VehicleConfig, scene: SceneConfig, scene_locked: bool) {
