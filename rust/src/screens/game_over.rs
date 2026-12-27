@@ -63,8 +63,7 @@ impl GameOverScreen {
         card_style.set_border_width_all(3);
         card_style.set_corner_radius_all(0);
         card_style.set_content_margin_all(16.0);
-        card_style.set_shadow_color(Color::from_rgba(0.0, 0.0, 0.0, 0.45));
-        card_style.set_shadow_size(18);
+        card_style.set_shadow_size(0);
         card.add_theme_stylebox_override("panel", &card_style.upcast::<StyleBox>());
 
         // Sharp-bordered photograph frame holding the real captured viewport image.

@@ -9,7 +9,7 @@ use godot::classes::{
 use godot::global::{HorizontalAlignment, VerticalAlignment};
 use godot::prelude::*;
 
-use crate::logic::coin_system::{build_bold_ui_font, build_hud_coin_icon};
+use crate::logic::coin_system::build_bold_ui_font;
 use crate::logic::fuel_system::build_jerrycan_visual;
 
 const FUEL_BAR_WIDTH: f32 = 220.0;
@@ -81,27 +81,10 @@ impl GameplayHud {
         top_right.add_theme_constant_override("separation", 22);
         top_right.set_mouse_filter(MouseFilter::IGNORE);
 
-        // Current-run coins group (positioned directly left of Score).
-        let mut coins_group = HBoxContainer::new_alloc();
-        coins_group.set_name("HudCoinsGroup");
-        coins_group.set_alignment(AlignmentMode::CENTER);
-        coins_group.add_theme_constant_override("separation", 8);
-        coins_group.set_v_size_flags(SizeFlags::SHRINK_CENTER);
-        coins_group.set_mouse_filter(MouseFilter::IGNORE);
-
-        let mut coin_slot = Control::new_alloc();
-        coin_slot.set_custom_minimum_size(Vector2::new(32.0, 32.0));
-        coin_slot.set_v_size_flags(SizeFlags::SHRINK_CENTER);
-        coin_slot.set_mouse_filter(MouseFilter::IGNORE);
-        let mut coin_icon = Node2D::new_alloc();
-        coin_icon.set_position(Vector2::new(16.0, 16.0));
-        build_hud_coin_icon(&mut coin_icon, 13.5);
-        coin_slot.add_child(&coin_icon);
-        coins_group.add_child(&coin_slot);
-
+        // Current-run coins with dollar symbol (positioned directly left of Score).
         let mut coins_label = Label::new_alloc();
         coins_label.set_name("CoinsLabel");
-        coins_label.set_text("0");
+        coins_label.set_text("$0");
         coins_label.set_vertical_alignment(VerticalAlignment::CENTER);
         coins_label.set_v_size_flags(SizeFlags::SHRINK_CENTER);
         coins_label.add_theme_font_override("font", &bold_font);
@@ -109,8 +92,7 @@ impl GameplayHud {
         coins_label.add_theme_color_override("font_color", Color::BLACK);
         coins_label.add_theme_color_override("font_outline_color", Color::WHITE);
         coins_label.add_theme_constant_override("outline_size", HUD_TEXT_OUTLINE_SIZE);
-        coins_group.add_child(&coins_label);
-        top_right.add_child(&coins_group);
+        top_right.add_child(&coins_label);
 
         let mut score_label = Label::new_alloc();
         score_label.set_name("ScoreLabel");
@@ -205,7 +187,7 @@ impl GameplayHud {
         score: i32,
         distance_m: f32,
     ) {
-        self.coins_label.set_text(&format!("{run_coins}"));
+        self.coins_label.set_text(&format!("${run_coins}"));
         self.score_label.set_text(&format!("{score}"));
         self.distance_label.set_text(&format!("{distance_m:.0} m"));
         self.fuel_fill

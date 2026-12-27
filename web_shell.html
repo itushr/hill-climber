@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, user-scalable=no, initial-scale=1.0">
+	<title>$GODOT_PROJECT_NAME</title>
+	<style>
+html, body, #canvas {
+	margin: 0;
+	padding: 0;
+	border: 0;
+}
+
+body {
+	color: #111111;
+	background-color: #efece4;
+	overflow: hidden;
+	touch-action: none;
+	font-family: monospace;
+}
+
+#canvas {
+	display: block;
+}
+
+#canvas:focus {
+	outline: none;
+}
+
+#status {
+	position: absolute;
+	inset: 0;
+	background-color: #efece4;
+	display: flex;
+	flex-direction: column;
+	justify-content: center;
+	align-items: center;
+	visibility: visible;
+}
+
+#status-progress {
+	width: 240px;
+	height: 8px;
+	background-color: rgba(0, 0, 0, 0.14);
+	overflow: hidden;
+}
+
+#status-progress-inner {
+	height: 100%;
+	width: 0%;
+	background-color: #111111;
+	transition: width 0.12s ease-out;
+}
+
+#status-notice {
+	display: none;
+	max-width: 80vw;
+	margin-top: 16px;
+	padding: 12px 16px;
+	border: 2px solid #111111;
+	background: #ffffff;
+	color: #111111;
+	font-size: 14px;
+	text-align: center;
+}
+	</style>
+$GODOT_HEAD_INCLUDE
+</head>
+<body>
+	<canvas id="canvas">Your browser does not support the canvas tag.</canvas>
+	<noscript>Your browser does not support JavaScript.</noscript>
+	<div id="status">
+		<div id="status-progress"><div id="status-progress-inner"></div></div>
+		<div id="status-notice"></div>
+	</div>
+
+	<script src="$GODOT_URL"></script>
+	<script>
+const GODOT_CONFIG = $GODOT_CONFIG;
+const engine = new Engine(GODOT_CONFIG);
+
+(function () {
+	const statusOverlay = document.getElementById('status');
+	const statusProgress = document.getElementById('status-progress');
+	const statusProgressInner = document.getElementById('status-progress-inner');
+	const statusNotice = document.getElementById('status-notice');
+
+	function displayFailureNotice(err) {
+		console.error(err);
+		statusProgress.style.display = 'none';
+		statusNotice.textContent = (err instanceof Error) ? err.message : String(err);
+		statusNotice.style.display = 'block';
+	}
+
+	const missing = Engine.getMissingFeatures({ threads: $GODOT_THREADS_ENABLED });
+	if (missing.length !== 0) {
+		displayFailureNotice('Missing required browser features: ' + missing.join(', '));
+		return;
+	}
+
+	engine.startGame({
+		'onProgress': function (current, total) {
+			if (current > 0 && total > 0) {
+				const pct = Math.min(100, Math.round((current / total) * 100));
+				statusProgressInner.style.width = pct + '%';
+			}
+		},
+	}).then(() => {
+		statusOverlay.remove();
+	}, displayFailureNotice);
+}());
+	</script>
+</body>
+</html>

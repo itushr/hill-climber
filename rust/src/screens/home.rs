@@ -10,7 +10,7 @@ use godot::classes::{
 use godot::global::VerticalAlignment;
 use godot::prelude::*;
 
-use crate::logic::coin_system::{build_bold_ui_font, build_hud_coin_icon};
+use crate::logic::coin_system::build_bold_ui_font;
 use crate::scenes::SceneConfig;
 use crate::vehicles::{VehicleConfig, build_vehicle_card_preview, circle_points};
 
@@ -22,15 +22,17 @@ use super::ui_components::{
 const PHOTO_W: f32 = 186.0;
 const PHOTO_H: f32 = 120.0;
 const PHOTO_FRAME_PAD: f32 = 6.0;
-const CHANGE_ROW_H: f32 = 38.0;
-const ARROW_BTN_W: f32 = 40.0;
+const SELECT_ROW_H: f32 = 38.0;
+const ARROW_BTN_W: f32 = 38.0;
 const START_BTN_W: f32 = 246.0;
 const START_BTN_H: f32 = 68.0;
 
 pub struct HomeScreenCallbacks {
     pub on_prev_vehicle: Callable,
+    pub on_select_vehicle: Callable,
     pub on_next_vehicle: Callable,
     pub on_prev_scene: Callable,
+    pub on_select_scene: Callable,
     pub on_next_scene: Callable,
     pub on_play: Callable,
     pub on_toggle_sound: Callable,
@@ -40,6 +42,8 @@ pub struct HomeScreen {
     layer: Gd<CanvasLayer>,
     vehicle_photo_stage: Gd<Node2D>,
     scene_photo_stage: Gd<Node2D>,
+    vehicle_select_btn: Gd<Button>,
+    scene_select_btn: Gd<Button>,
     scene_lock_overlay: Gd<Control>,
     start_button: Gd<Button>,
     coins_label: Gd<Label>,
@@ -70,7 +74,7 @@ impl HomeScreen {
         root.add_child(&sound_btn);
 
         // --- Bottom-Left: Two sharp-cornered photograph cards side by side ---
-        let card_total_h = PHOTO_H + PHOTO_FRAME_PAD * 2.0 + CHANGE_ROW_H + 6.0;
+        let card_total_h = PHOTO_H + PHOTO_FRAME_PAD * 2.0 + SELECT_ROW_H + 6.0;
         let card_total_w = PHOTO_W + PHOTO_FRAME_PAD * 2.0;
 
         let mut left_dock = HBoxContainer::new_alloc();
@@ -83,56 +87,49 @@ impl HomeScreen {
         left_dock.add_theme_constant_override("separation", 18);
         left_dock.set_mouse_filter(MouseFilter::IGNORE);
 
-        let (vehicle_card, vehicle_photo_stage, _unused_lock) = build_photo_selector_card(
-            "VehicleCard",
-            "PrevVehicleBtn",
-            "ChangeVehicleBtn",
-            "NextVehicleBtn",
-            false,
-            cb.on_prev_vehicle,
-            cb.on_next_vehicle,
-        );
+        let (vehicle_card, vehicle_photo_stage, vehicle_select_btn, _unused_lock) =
+            build_photo_selector_card(
+                "VehicleCard",
+                "PrevVehicleBtn",
+                "SelectVehicleBtn",
+                "NextVehicleBtn",
+                false,
+                cb.on_prev_vehicle,
+                cb.on_select_vehicle,
+                cb.on_next_vehicle,
+            );
         left_dock.add_child(&vehicle_card);
 
-        let (scene_card, scene_photo_stage, scene_lock_overlay) = build_photo_selector_card(
-            "SceneCard",
-            "PrevSceneBtn",
-            "ChangeSceneBtn",
-            "NextSceneBtn",
-            true,
-            cb.on_prev_scene,
-            cb.on_next_scene,
-        );
+        let (scene_card, scene_photo_stage, scene_select_btn, scene_lock_overlay) =
+            build_photo_selector_card(
+                "SceneCard",
+                "PrevSceneBtn",
+                "SelectSceneBtn",
+                "NextSceneBtn",
+                true,
+                cb.on_prev_scene,
+                cb.on_select_scene,
+                cb.on_next_scene,
+            );
         left_dock.add_child(&scene_card);
 
         root.add_child(&left_dock);
 
-        // --- Top-Right: Persistent total coins saved in local storage (coin of 10 icon) ---
+        // --- Top-Right: Persistent total coins saved in local storage ($ symbol) ---
         let bold_font = build_bold_ui_font();
         let mut coins_bar = HBoxContainer::new_alloc();
         coins_bar.set_name("HomeCoinsBar");
         coins_bar.set_anchors_preset(LayoutPreset::TOP_RIGHT);
-        coins_bar.set_offset(Side::LEFT, -320.0);
+        coins_bar.set_offset(Side::LEFT, -340.0);
         coins_bar.set_offset(Side::TOP, 16.0);
         coins_bar.set_offset(Side::RIGHT, -26.0);
         coins_bar.set_offset(Side::BOTTOM, 58.0);
         coins_bar.set_alignment(AlignmentMode::END);
-        coins_bar.add_theme_constant_override("separation", 9);
         coins_bar.set_mouse_filter(MouseFilter::IGNORE);
-
-        let mut coin_slot = Control::new_alloc();
-        coin_slot.set_custom_minimum_size(Vector2::new(34.0, 34.0));
-        coin_slot.set_v_size_flags(SizeFlags::SHRINK_CENTER);
-        coin_slot.set_mouse_filter(MouseFilter::IGNORE);
-        let mut coin_icon = Node2D::new_alloc();
-        coin_icon.set_position(Vector2::new(17.0, 17.0));
-        build_hud_coin_icon(&mut coin_icon, 14.5);
-        coin_slot.add_child(&coin_icon);
-        coins_bar.add_child(&coin_slot);
 
         let mut coins_label = Label::new_alloc();
         coins_label.set_name("HomeCoinsLabel");
-        coins_label.set_text("0");
+        coins_label.set_text("$0");
         coins_label.set_vertical_alignment(VerticalAlignment::CENTER);
         coins_label.set_v_size_flags(SizeFlags::SHRINK_CENTER);
         coins_label.add_theme_font_override("font", &bold_font);
@@ -165,6 +162,8 @@ impl HomeScreen {
             layer,
             vehicle_photo_stage,
             scene_photo_stage,
+            vehicle_select_btn,
+            scene_select_btn,
             scene_lock_overlay,
             start_button,
             coins_label,
@@ -178,7 +177,7 @@ impl HomeScreen {
     }
 
     pub fn set_total_coins(&mut self, total: i64) {
-        self.coins_label.set_text(&format!("{total}"));
+        self.coins_label.set_text(&format!("${total}"));
     }
 
     pub fn set_sound_muted(&mut self, muted: bool) {
@@ -186,23 +185,57 @@ impl HomeScreen {
         self.sound_muted_cross.set_visible(muted);
     }
 
-    pub fn refresh(&mut self, vehicle: VehicleConfig, scene: SceneConfig, scene_locked: bool) {
+    pub fn refresh(
+        &mut self,
+        preview_vehicle: VehicleConfig,
+        preview_scene: SceneConfig,
+        vehicle_is_selected: bool,
+        scene_is_selected: bool,
+        preview_scene_locked: bool,
+        active_pair_locked: bool,
+    ) {
         clear_children(&mut self.vehicle_photo_stage);
         build_vehicle_card_preview(
             &mut self.vehicle_photo_stage,
-            vehicle,
+            preview_vehicle,
             Vector2::new(PHOTO_W, PHOTO_H),
         );
 
         clear_children(&mut self.scene_photo_stage);
-        (scene.drawing.build_card_preview)(
+        (preview_scene.drawing.build_card_preview)(
             &mut self.scene_photo_stage,
             Vector2::new(PHOTO_W, PHOTO_H),
         );
 
-        self.scene_lock_overlay.set_visible(scene_locked);
-        self.start_button.set_disabled(scene_locked);
-        self.start_button.set_modulate(if scene_locked {
+        // Vehicle SELECT / SELECTED state
+        self.vehicle_select_btn
+            .set_text(if vehicle_is_selected { "SELECTED" } else { "SELECT" });
+        self.vehicle_select_btn.set_disabled(vehicle_is_selected);
+        self.vehicle_select_btn.set_modulate(if vehicle_is_selected {
+            Color::from_rgba(0.84, 0.86, 0.90, 0.86)
+        } else {
+            Color::WHITE
+        });
+
+        // Scene SELECT / SELECTED / Locked state
+        self.scene_lock_overlay.set_visible(preview_scene_locked);
+        let scene_btn_disabled = scene_is_selected || preview_scene_locked;
+        self.scene_select_btn.set_text(if scene_is_selected {
+            "SELECTED"
+        } else {
+            "SELECT"
+        });
+        self.scene_select_btn.set_disabled(scene_btn_disabled);
+        self.scene_select_btn.set_modulate(if preview_scene_locked {
+            Color::from_rgba(1.0, 1.0, 1.0, 0.42)
+        } else if scene_is_selected {
+            Color::from_rgba(0.84, 0.86, 0.90, 0.86)
+        } else {
+            Color::WHITE
+        });
+
+        self.start_button.set_disabled(active_pair_locked);
+        self.start_button.set_modulate(if active_pair_locked {
             Color::from_rgba(1.0, 1.0, 1.0, 0.42)
         } else {
             Color::WHITE
@@ -210,17 +243,19 @@ impl HomeScreen {
     }
 }
 
-/// Builds a sharp-cornered photograph box with streamlined ornate selector buttons below:
-/// [Left Arrow]  [CHANGE]  [Right Arrow]
+/// Builds a sharp-cornered photograph box with tightly spaced ornate selector buttons below:
+/// [Left Arrow] [SELECT / SELECTED] [Right Arrow]
+#[allow(clippy::too_many_arguments)]
 fn build_photo_selector_card(
     card_name: &str,
     prev_btn_name: &str,
-    change_btn_name: &str,
+    select_btn_name: &str,
     next_btn_name: &str,
     with_lock_overlay: bool,
     on_prev: Callable,
+    on_select: Callable,
     on_next: Callable,
-) -> (Gd<VBoxContainer>, Gd<Node2D>, Gd<Control>) {
+) -> (Gd<VBoxContainer>, Gd<Node2D>, Gd<Button>, Gd<Control>) {
     let mut column = VBoxContainer::new_alloc();
     column.set_name(card_name);
     column.add_theme_constant_override("separation", 5);
@@ -249,7 +284,6 @@ fn build_photo_selector_card(
     stage.set_name("PhotoStage");
     clip.add_child(&stage);
 
-    // Crisp monochrome vector padlock overlay (shown when selected scene is locked for this vehicle).
     let mut lock_overlay = Control::new_alloc();
     lock_overlay.set_name("SceneLockOverlay");
     lock_overlay.set_anchors_preset(LayoutPreset::FULL_RECT);
@@ -263,25 +297,25 @@ fn build_photo_selector_card(
     frame.add_child(&clip);
     column.add_child(&frame);
 
-    // Three streamlined ornate buttons below the photograph.
+    // Three tightly spaced streamlined ornate buttons below the photograph (1px gap).
     let mut btn_row = HBoxContainer::new_alloc();
     btn_row.set_name("SelectorButtons");
-    btn_row.set_custom_minimum_size(Vector2::new(frame_w, CHANGE_ROW_H));
-    btn_row.add_theme_constant_override("separation", 4);
+    btn_row.set_custom_minimum_size(Vector2::new(frame_w, SELECT_ROW_H));
+    btn_row.add_theme_constant_override("separation", 1);
 
     let prev_btn =
-        build_simple_ornate_arrow_button(prev_btn_name, true, ARROW_BTN_W, CHANGE_ROW_H, on_prev);
-    let change_btn =
-        build_simple_ornate_button(change_btn_name, "CHANGE", 0.0, CHANGE_ROW_H, 13, on_next.clone());
+        build_simple_ornate_arrow_button(prev_btn_name, true, ARROW_BTN_W, SELECT_ROW_H, on_prev);
+    let select_btn =
+        build_simple_ornate_button(select_btn_name, "SELECTED", 0.0, SELECT_ROW_H, 13, on_select);
     let next_btn =
-        build_simple_ornate_arrow_button(next_btn_name, false, ARROW_BTN_W, CHANGE_ROW_H, on_next);
+        build_simple_ornate_arrow_button(next_btn_name, false, ARROW_BTN_W, SELECT_ROW_H, on_next);
 
     btn_row.add_child(&prev_btn);
-    btn_row.add_child(&change_btn);
+    btn_row.add_child(&select_btn);
     btn_row.add_child(&next_btn);
     column.add_child(&btn_row);
 
-    (column, stage, lock_overlay)
+    (column, stage, select_btn, lock_overlay)
 }
 
 /// Draws a dimmed veil + clean vector padlock icon centered over a locked scene photograph.

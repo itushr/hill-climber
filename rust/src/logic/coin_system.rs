@@ -2,33 +2,35 @@ use std::f32::consts::{PI, TAU};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use godot::classes::{
-    Area2D, CircleShape2D, CollisionShape2D, Engine, FileAccess, Font, FontVariation, Label,
-    Line2D, Node2D, Polygon2D, SystemFont, control::MouseFilter, file_access::ModeFlags,
+    Area2D, CircleShape2D, CollisionShape2D, Engine, FileAccess, Font, FontFile, FontVariation,
+    Label, Line2D, Node2D, Polygon2D, control::MouseFilter, file_access::ModeFlags,
 };
 use godot::global::{HorizontalAlignment, VerticalAlignment};
 use godot::prelude::*;
+
+use super::fuel_system::FUEL_FIRST_X;
 
 const COIN_SAVE_PATH: &str = "user://tekdi_coins.dat";
 const COIN_VALUES: [i32; 4] = [10, 20, 50, 100];
 const COIN_SPACING_X: f32 = 58.0;
 const COIN_TOP_CLEARANCE: f32 = 72.0;
+/// Minimum horizontal clearance between any coin and any fuel pickup so they never overlap.
+const FUEL_CLEARANCE_X: f32 = 135.0;
 
 struct CoinPickup {
     area: Gd<Area2D>,
     x: f32,
-    base_y: f32,
     value: i32,
-    phase: f32,
 }
 
-/// Manages collectible monochrome coins (`10`, `20`, `50`, `100`) spawned in random
-/// bunches of 4–7 coins, per-run coin tally, and persistent total saved to local storage.
+/// Manages stationary monochrome coins (`10`, `20`, `50`, `100`) spawned in random
+/// bunches of 4–7 coins (guaranteed never to overlap fuel pickups), per-run coin tally,
+/// and persistent total saved to local storage.
 pub struct CoinSystem {
     pickups: Vec<CoinPickup>,
     next_bunch_x: f32,
     run_coins: i64,
     total_coins: i64,
-    time: f32,
     rng_state: u64,
     coin_font: Option<Gd<Font>>,
 }
@@ -44,7 +46,6 @@ impl CoinSystem {
             next_bunch_x: 720.0,
             run_coins: 0,
             total_coins: 0,
-            time: 0.0,
             rng_state: time_seed ^ 0xA076_1D64_78BD_642F,
             coin_font: None,
         }
@@ -67,7 +68,6 @@ impl CoinSystem {
     pub fn reset_run(&mut self) {
         self.clear_pickups();
         self.run_coins = 0;
-        self.time = 0.0;
         self.rng_state = self
             .rng_state
             .wrapping_mul(6364136223846793005)
@@ -92,26 +92,27 @@ impl CoinSystem {
         save_total_coins(self.total_coins);
     }
 
-    /// Spawns upcoming coin bunches and checks collection against the vehicle.
-    /// Returns the list of collected coin denominations this frame (for audio feedback).
+    /// Spawns upcoming stationary coin bunches (never overlapping fuel cans) and checks
+    /// collection against the vehicle. Returns collected denominations for audio feedback.
     pub fn update_pickups<F>(
         &mut self,
-        dt: f32,
         world_parent: &mut Node2D,
         focus_x: f32,
         surface_y: F,
         sample_ceiling: Option<fn(f32) -> f32>,
-        bob_on_surface: bool,
+        fuel_interval_px: f32,
+        is_water: bool,
     ) -> Vec<i32>
     where
         F: Fn(f32) -> f32,
     {
-        self.time += dt;
-
         while self.next_bunch_x < focus_x + 2600.0 {
             let count = 4 + ((self.next_f32() * 4.0) as usize).min(3); // 4..=7 coins
             let bunch_value = self.pick_coin_value();
-            let start_x = self.next_bunch_x;
+            let bunch_span = ((count.saturating_sub(1)) as f32) * COIN_SPACING_X;
+
+            // Guarantee no coin in this bunch ever overlaps any fuel pickup X location.
+            let start_x = avoid_fuel_overlap(self.next_bunch_x, bunch_span, fuel_interval_px);
 
             // In overhead-obstacle stages (Cavern), occasionally elevate a bunch into mid-air
             // while maintaining safe clearance below the ceiling.
@@ -129,10 +130,10 @@ impl CoinSystem {
                 } else {
                     0.5
                 };
-                // Smooth gentle parabolic arc across the bunch.
+                // Smooth gentle parabolic arc across the bunch (coins remain completely still).
                 let arc_lift = (norm * PI).sin() * 24.0;
-                let floor_y = surface_y(fx);
-                let ground_coin_y = floor_y - 34.0 - arc_lift;
+                let base_clearance = if is_water { 54.0 } else { 34.0 };
+                let ground_coin_y = surface_y(fx) - base_clearance - arc_lift;
 
                 let fy = if let Some(ceiling_fn) = sample_ceiling {
                     let top_safe_y = (ceiling_fn(fx) + COIN_TOP_CLEARANCE).min(ground_coin_y);
@@ -142,19 +143,16 @@ impl CoinSystem {
                     ground_coin_y
                 };
 
-                // Slight chance the crest coin in a bunch is upgraded one tier for excitement.
                 let val = if idx == count / 2 && self.next_f32() < 0.25 {
                     upgrade_coin_value(bunch_value)
                 } else {
                     bunch_value
                 };
 
-                let phase = (idx as f32) * 0.55 + self.next_f32() * 0.4;
-                let pickup = spawn_world_coin(world_parent, Vector2::new(fx, fy), val, phase, &font);
+                let pickup = spawn_world_coin(world_parent, Vector2::new(fx, fy), val, &font);
                 self.pickups.push(pickup);
             }
 
-            let bunch_span = (count as f32) * COIN_SPACING_X;
             self.next_bunch_x = start_x + bunch_span + 620.0 + self.next_f32() * 640.0;
         }
 
@@ -163,14 +161,6 @@ impl CoinSystem {
         let mut i = 0;
         while i < self.pickups.len() {
             let px = self.pickups[i].x;
-            let bob = (self.time * 4.2 + self.pickups[i].phase).sin() * 2.8;
-            let target_y = if bob_on_surface {
-                surface_y(px) - 34.0 + bob
-            } else {
-                self.pickups[i].base_y + bob
-            };
-            self.pickups[i].area.set_position(Vector2::new(px, target_y));
-
             let should_remove = if self.pickups[i].area.has_overlapping_bodies() {
                 let val = self.pickups[i].value;
                 collected_values.push(val);
@@ -227,6 +217,37 @@ impl CoinSystem {
     }
 }
 
+/// Shifts a coin bunch's starting X past any nearby fuel pickup (`FUEL_FIRST_X + k * interval`)
+/// so no coin can ever overlap or share the same horizontal zone as a fuel can.
+fn avoid_fuel_overlap(mut start_x: f32, bunch_span: f32, fuel_interval_px: f32) -> f32 {
+    if fuel_interval_px <= 1.0 {
+        return start_x;
+    }
+    for _ in 0..4 {
+        let end_x = start_x + bunch_span;
+        let k_start = ((start_x - FUEL_CLEARANCE_X - FUEL_FIRST_X) / fuel_interval_px)
+            .floor()
+            .max(0.0) as i32;
+        let k_end = ((end_x + FUEL_CLEARANCE_X - FUEL_FIRST_X) / fuel_interval_px)
+            .ceil()
+            .max(0.0) as i32;
+
+        let mut shifted = false;
+        for k in k_start..=k_end {
+            let fuel_x = FUEL_FIRST_X + (k as f32) * fuel_interval_px;
+            if fuel_x >= start_x - FUEL_CLEARANCE_X && fuel_x <= end_x + FUEL_CLEARANCE_X {
+                start_x = fuel_x + FUEL_CLEARANCE_X + 20.0;
+                shifted = true;
+                break;
+            }
+        }
+        if !shifted {
+            break;
+        }
+    }
+    start_x
+}
+
 fn upgrade_coin_value(v: i32) -> i32 {
     match v {
         10 => 20,
@@ -236,29 +257,36 @@ fn upgrade_coin_value(v: i32) -> i32 {
     }
 }
 
-/// Shared bold sans-serif font used across HUD, Home screen coins, and world coin labels.
+const SPACE_MONO_BOLD_BYTES: &[u8] = include_bytes!("../../../assets/fonts/SpaceMono-Bold.ttf");
+const SPACE_MONO_BOLD_ITALIC_BYTES: &[u8] =
+    include_bytes!("../../../assets/fonts/SpaceMono-BoldItalic.ttf");
+
+/// Bundled bold geometric monospace font (`SpaceMono-Bold.ttf`) embedded via `FontFile`
+/// so it renders identically across Desktop and WebGL 2.0 builds with zero import issues.
 pub fn build_bold_ui_font() -> Gd<Font> {
-    let mut sys_font = SystemFont::new_gd();
-    sys_font.set_font_names(&PackedStringArray::from(&[
-        GString::from("DejaVu Sans"),
-        GString::from("Liberation Sans"),
-        GString::from("Noto Sans"),
-        GString::from("Ubuntu"),
-        GString::from("Sans"),
-        GString::from("Arial"),
-    ]));
-    sys_font.set_font_weight(800);
-    let mut bold_var = FontVariation::new_gd();
-    bold_var.set_base_font(&sys_font);
-    bold_var.set_variation_embolden(0.28);
-    bold_var.upcast()
+    let mut ff = FontFile::new_gd();
+    ff.set_data(&PackedByteArray::from(SPACE_MONO_BOLD_BYTES));
+    let mut var = FontVariation::new_gd();
+    var.set_base_font(&ff);
+    var.set_variation_embolden(0.14);
+    var.upcast()
+}
+
+/// Bundled bold italic geometric monospace font (`SpaceMono-BoldItalic.ttf`) giving ornate
+/// game buttons (`Start`, `Resume`, `Restart`, `Home`) a bold, fancy, arcade look.
+pub fn build_fancy_button_font() -> Gd<Font> {
+    let mut ff = FontFile::new_gd();
+    ff.set_data(&PackedByteArray::from(SPACE_MONO_BOLD_ITALIC_BYTES));
+    let mut var = FontVariation::new_gd();
+    var.set_base_font(&ff);
+    var.set_variation_embolden(0.18);
+    var.upcast()
 }
 
 fn spawn_world_coin(
     parent: &mut Node2D,
     pos: Vector2,
     value: i32,
-    phase: f32,
     font: &Gd<Font>,
 ) -> CoinPickup {
     let radius = match value {
@@ -290,28 +318,23 @@ fn spawn_world_coin(
     CoinPickup {
         area,
         x: pos.x,
-        base_y: pos.y,
         value,
-        phase,
     }
 }
 
 /// Draws a crisp, detailed black-and-white minted coin with milled bezel ticks,
-/// double-ring rim contrast, specular crescent glint, and bold denomination text.
+/// double-ring rim contrast, specular crescent glint, and bold mono denomination text.
 pub fn build_world_coin_visual(parent: &mut Node2D, value: i32, radius: f32, font: &Gd<Font>) {
-    // 1. Crisp outer white halo so the coin pops cleanly against dark hills and water.
     let mut halo = Polygon2D::new_alloc();
     halo.set_color(Color::WHITE);
     halo.set_polygon(&ring_disc(radius + 2.2, 28));
     parent.add_child(&halo);
 
-    // 2. Solid deep-black outer minted rim.
     let mut outer_rim = Polygon2D::new_alloc();
     outer_rim.set_color(Color::BLACK);
     outer_rim.set_polygon(&ring_disc(radius, 28));
     parent.add_child(&outer_rim);
 
-    // 3. Subtle white milled coin edge ticks around the outer black rim.
     let tick_count = 12usize;
     for t in 0..tick_count {
         let a = (t as f32) * (TAU / tick_count as f32);
@@ -326,19 +349,16 @@ pub fn build_world_coin_visual(parent: &mut Node2D, value: i32, radius: f32, fon
         parent.add_child(&tick);
     }
 
-    // 4. Crisp bright white inner bezel ring.
     let mut inner_ring = Polygon2D::new_alloc();
     inner_ring.set_color(Color::WHITE);
     inner_ring.set_polygon(&ring_disc(radius - 2.6, 26));
     parent.add_child(&inner_ring);
 
-    // 5. Deep black inner coin face.
     let mut face = Polygon2D::new_alloc();
     face.set_color(Color::BLACK);
     face.set_polygon(&ring_disc(radius - 4.1, 26));
     parent.add_child(&face);
 
-    // 6. Specular white crescent highlight arc along top-left rim for metallic gleam.
     let mut glint_pts = Vec::with_capacity(9);
     let glint_r = radius - 5.5;
     for i in 0..=8 {
@@ -352,11 +372,10 @@ pub fn build_world_coin_visual(parent: &mut Node2D, value: i32, radius: f32, fon
     glint.set_points(&PackedVector2Array::from(glint_pts.as_slice()));
     parent.add_child(&glint);
 
-    // 7. Bold centered white denomination number (`10`, `20`, `50`, `100`).
     let font_size = match value {
-        100 => 11,
-        50 => 13,
-        _ => 12,
+        100 => 10,
+        50 => 12,
+        _ => 11,
     };
     let mut lbl = Label::new_alloc();
     lbl.set_text(&format!("{value}"));
@@ -366,80 +385,6 @@ pub fn build_world_coin_visual(parent: &mut Node2D, value: i32, radius: f32, fon
     lbl.set_vertical_alignment(VerticalAlignment::CENTER);
     lbl.set_mouse_filter(MouseFilter::IGNORE);
     lbl.add_theme_font_override("font", font);
-    lbl.add_theme_font_size_override("font_size", font_size);
-    lbl.add_theme_color_override("font_color", Color::WHITE);
-    parent.add_child(&lbl);
-}
-
-/// Draws a sleek monochrome coin of `10` for the HUD and Home screen top-right counters,
-/// matching the world coin craftsmanship (white halo, milled black bezel, crisp white ring,
-/// black face, specular glint, and bold white "10").
-pub fn build_hud_coin_icon(parent: &mut Node2D, radius: f32) {
-    let font = build_bold_ui_font();
-
-    // Crisp outer white halo matching the HUD text & pause button white stroke.
-    let mut halo = Polygon2D::new_alloc();
-    halo.set_color(Color::WHITE);
-    halo.set_polygon(&ring_disc(radius + 2.0, 26));
-    parent.add_child(&halo);
-
-    // Solid black outer rim.
-    let mut outer = Polygon2D::new_alloc();
-    outer.set_color(Color::BLACK);
-    outer.set_polygon(&ring_disc(radius, 26));
-    parent.add_child(&outer);
-
-    // Subtle milled edge ticks around the outer black bezel.
-    let tick_count = 10usize;
-    for t in 0..tick_count {
-        let a = (t as f32) * (TAU / tick_count as f32);
-        let dir = Vector2::new(a.cos(), a.sin());
-        let mut tick = Line2D::new_alloc();
-        tick.set_default_color(Color::from_rgba(1.0, 1.0, 1.0, 0.70));
-        tick.set_width(1.1);
-        tick.set_points(&PackedVector2Array::from(&[
-            dir * (radius - 2.0),
-            dir * (radius - 0.4),
-        ]));
-        parent.add_child(&tick);
-    }
-
-    // Crisp white inner ring.
-    let mut inner_ring = Polygon2D::new_alloc();
-    inner_ring.set_color(Color::WHITE);
-    inner_ring.set_polygon(&ring_disc(radius - 2.1, 24));
-    parent.add_child(&inner_ring);
-
-    // Deep black inner face.
-    let mut face = Polygon2D::new_alloc();
-    face.set_color(Color::BLACK);
-    face.set_polygon(&ring_disc(radius - 3.4, 24));
-    parent.add_child(&face);
-
-    // Specular white crescent highlight along top-left rim.
-    let mut glint_pts = Vec::with_capacity(7);
-    let glint_r = radius - 4.5;
-    for i in 0..=6 {
-        let frac = (i as f32) / 6.0;
-        let a = -2.62 + frac * 0.92;
-        glint_pts.push(Vector2::new(a.cos() * glint_r, a.sin() * glint_r));
-    }
-    let mut glint = Line2D::new_alloc();
-    glint.set_default_color(Color::from_rgba(1.0, 1.0, 1.0, 0.85));
-    glint.set_width(1.1);
-    glint.set_points(&PackedVector2Array::from(glint_pts.as_slice()));
-    parent.add_child(&glint);
-
-    // Bold centered white "10" denomination.
-    let font_size = ((radius * 0.78).round() as i32).clamp(9, 13);
-    let mut lbl = Label::new_alloc();
-    lbl.set_text("10");
-    lbl.set_position(Vector2::new(-radius, -radius * 0.65));
-    lbl.set_size(Vector2::new(radius * 2.0, radius * 1.30));
-    lbl.set_horizontal_alignment(HorizontalAlignment::CENTER);
-    lbl.set_vertical_alignment(VerticalAlignment::CENTER);
-    lbl.set_mouse_filter(MouseFilter::IGNORE);
-    lbl.add_theme_font_override("font", &font);
     lbl.add_theme_font_size_override("font_size", font_size);
     lbl.add_theme_color_override("font_color", Color::WHITE);
     parent.add_child(&lbl);

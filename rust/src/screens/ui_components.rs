@@ -9,7 +9,7 @@ use godot::classes::{
 };
 use godot::prelude::*;
 
-use crate::logic::coin_system::build_bold_ui_font;
+use crate::logic::coin_system::{build_bold_ui_font, build_fancy_button_font};
 
 /// Builds a fullscreen milky frosted-glass blur backdrop that works reliably on both
 /// Desktop OpenGL Compatibility and WebGL 2.0 (multi-tap Gaussian blur + milky veil).
@@ -88,8 +88,8 @@ pub fn build_ornate_button(
     btn.set_focus_mode(FocusMode::NONE);
     btn.set_clip_contents(false);
 
-    let bold_font = build_bold_ui_font();
-    btn.add_theme_font_override("font", &bold_font);
+    let fancy_font = build_fancy_button_font();
+    btn.add_theme_font_override("font", &fancy_font);
     btn.add_theme_font_size_override("font_size", font_size);
     btn.add_theme_color_override("font_color", Color::from_rgba(0.99, 0.99, 0.99, 1.0));
     btn.add_theme_color_override("font_hover_color", Color::WHITE);
@@ -155,6 +155,7 @@ pub fn build_simple_ornate_button(
     btn.add_theme_color_override("font_color", Color::WHITE);
     btn.add_theme_color_override("font_hover_color", Color::WHITE);
     btn.add_theme_color_override("font_pressed_color", Color::from_rgba(0.86, 0.87, 0.90, 1.0));
+    btn.add_theme_color_override("font_disabled_color", Color::from_rgba(0.74, 0.76, 0.80, 0.85));
     btn.add_theme_color_override("font_outline_color", Color::from_rgba(0.05, 0.06, 0.08, 0.9));
     btn.add_theme_constant_override("outline_size", 3);
 

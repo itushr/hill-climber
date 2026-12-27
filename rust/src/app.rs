@@ -41,6 +41,8 @@ pub struct TekdiGame {
     screen: AppScreen,
     selected_scene: SceneId,
     selected_vehicle: VehicleId,
+    preview_scene: SceneId,
+    preview_vehicle: VehicleId,
     backdrop_layer: Option<Gd<CanvasLayer>>,
     world_root: Option<Gd<Node2D>>,
     terrain: Option<TerrainBuilder>,
@@ -72,6 +74,8 @@ impl INode2D for TekdiGame {
             screen: AppScreen::Home,
             selected_scene: SceneId::Countryside,
             selected_vehicle: VehicleId::Buggy,
+            preview_scene: SceneId::Countryside,
+            preview_vehicle: VehicleId::Buggy,
             backdrop_layer: None,
             world_root: None,
             terrain: None,
@@ -109,8 +113,10 @@ impl INode2D for TekdiGame {
 
         let home_cb = HomeScreenCallbacks {
             on_prev_vehicle: self.base().callable("prev_vehicle"),
+            on_select_vehicle: self.base().callable("select_vehicle"),
             on_next_vehicle: self.base().callable("next_vehicle"),
             on_prev_scene: self.base().callable("prev_scene"),
+            on_select_scene: self.base().callable("select_scene"),
             on_next_scene: self.base().callable("next_scene"),
             on_play: self.base().callable("play_game"),
             on_toggle_sound: self.base().callable("toggle_sound"),
@@ -152,6 +158,9 @@ impl INode2D for TekdiGame {
         home.refresh(
             vehicle_cfg,
             scene_cfg,
+            true,
+            true,
+            !self.selected_vehicle.is_allowed_in(self.selected_scene),
             !self.selected_vehicle.is_allowed_in(self.selected_scene),
         );
         home.set_visible(true);
@@ -274,35 +283,64 @@ impl TekdiGame {
 
     #[func]
     pub fn next_vehicle(&mut self) {
-        self.selected_vehicle = self.selected_vehicle.next();
-        self.enforce_allowed_scene_on_vehicle_pick();
-        self.on_selection_changed();
+        self.preview_vehicle = self.preview_vehicle.next();
+        self.refresh_home_cards();
     }
 
     #[func]
     pub fn prev_vehicle(&mut self) {
-        self.selected_vehicle = self.selected_vehicle.prev();
+        self.preview_vehicle = self.preview_vehicle.prev();
+        self.refresh_home_cards();
+    }
+
+    #[func]
+    pub fn select_vehicle(&mut self) {
+        if self.selected_vehicle == self.preview_vehicle {
+            return;
+        }
+        self.selected_vehicle = self.preview_vehicle;
         self.enforce_allowed_scene_on_vehicle_pick();
         self.on_selection_changed();
     }
 
     #[func]
     pub fn next_scene(&mut self) {
-        self.selected_scene = self.selected_scene.next();
-        self.rebuild_backdrop();
-        self.on_selection_changed();
+        self.preview_scene = self.preview_scene.next();
+        self.refresh_home_cards();
     }
 
     #[func]
     pub fn prev_scene(&mut self) {
-        self.selected_scene = self.selected_scene.prev();
+        self.preview_scene = self.preview_scene.prev();
+        self.refresh_home_cards();
+    }
+
+    #[func]
+    pub fn select_scene(&mut self) {
+        if !self.selected_vehicle.is_allowed_in(self.preview_scene) {
+            return;
+        }
+        if self.selected_scene == self.preview_scene {
+            return;
+        }
+        self.selected_scene = self.preview_scene;
         self.rebuild_backdrop();
         self.on_selection_changed();
     }
 
     #[func]
     pub fn is_scene_locked(&self) -> bool {
-        !self.selected_vehicle.is_allowed_in(self.selected_scene)
+        !self.selected_vehicle.is_allowed_in(self.preview_scene)
+    }
+
+    #[func]
+    pub fn get_preview_vehicle_id(&self) -> GString {
+        GString::from(&format!("{:?}", self.preview_vehicle))
+    }
+
+    #[func]
+    pub fn get_preview_scene_id(&self) -> GString {
+        GString::from(&format!("{:?}", self.preview_scene))
     }
 
     #[func]
@@ -460,20 +498,32 @@ impl TekdiGame {
         if !self.selected_vehicle.is_allowed_in(self.selected_scene) {
             if let Some(preferred) = self.selected_vehicle.preferred_scene() {
                 self.selected_scene = preferred;
+                self.preview_scene = preferred;
                 self.rebuild_backdrop();
             }
         }
     }
 
-    fn on_selection_changed(&mut self) {
-        let locked = !self.selected_vehicle.is_allowed_in(self.selected_scene);
+    fn refresh_home_cards(&mut self) {
+        let vehicle_is_selected = self.preview_vehicle == self.selected_vehicle;
+        let scene_is_selected = self.preview_scene == self.selected_scene;
+        let preview_scene_locked = !self.selected_vehicle.is_allowed_in(self.preview_scene);
+        let active_pair_locked = !self.selected_vehicle.is_allowed_in(self.selected_scene);
         if let Some(home) = self.home_screen.as_mut() {
             home.refresh(
-                self.selected_vehicle.config(),
-                self.selected_scene.config(),
-                locked,
+                self.preview_vehicle.config(),
+                self.preview_scene.config(),
+                vehicle_is_selected,
+                scene_is_selected,
+                preview_scene_locked,
+                active_pair_locked,
             );
         }
+    }
+
+    fn on_selection_changed(&mut self) {
+        let locked = !self.selected_vehicle.is_allowed_in(self.selected_scene);
+        self.refresh_home_cards();
         match self.screen {
             AppScreen::Home => self.enter_home(),
             AppScreen::Playing => {
@@ -554,11 +604,11 @@ impl TekdiGame {
                             true,
                         );
                         self.coins.update_pickups(
-                            0.0,
                             &mut world_root,
                             SPAWN_X,
-                            |x| water.sample_height(x),
+                            |x| (scene_cfg.physics.sample_height)(x),
                             None,
+                            scene_cfg.physics.fuel_interval_px,
                             true,
                         );
                     }
@@ -570,11 +620,11 @@ impl TekdiGame {
                         scene_cfg.physics.sample_ceiling,
                     );
                     self.coins.update_pickups(
-                        0.0,
                         &mut world_root,
                         SPAWN_X,
                         |x| (scene_cfg.physics.sample_height)(x),
                         scene_cfg.physics.sample_ceiling,
+                        scene_cfg.physics.fuel_interval_px,
                         false,
                     );
                 }
@@ -614,12 +664,10 @@ impl TekdiGame {
         }
 
         let muted = self.audio.as_ref().map(|a| a.is_muted()).unwrap_or(false);
+        self.preview_vehicle = self.selected_vehicle;
+        self.preview_scene = self.selected_scene;
+        self.refresh_home_cards();
         if let Some(home) = self.home_screen.as_mut() {
-            home.refresh(
-                self.selected_vehicle.config(),
-                self.selected_scene.config(),
-                !self.selected_vehicle.is_allowed_in(self.selected_scene),
-            );
             home.set_total_coins(self.coins.total_coins());
             home.set_sound_muted(muted);
             home.set_visible(true);
@@ -879,11 +927,11 @@ impl TekdiGame {
                         true,
                     );
                     collected_coins = self.coins.update_pickups(
-                        dt,
                         &mut world_root,
                         chassis_pos.x,
-                        |x| water.sample_height(x),
+                        |x| (scene_cfg.physics.sample_height)(x),
                         None,
+                        scene_cfg.physics.fuel_interval_px,
                         true,
                     );
                 }
@@ -895,11 +943,11 @@ impl TekdiGame {
                     scene_cfg.physics.sample_ceiling,
                 );
                 collected_coins = self.coins.update_pickups(
-                    dt,
                     &mut world_root,
                     chassis_pos.x,
                     |x| (scene_cfg.physics.sample_height)(x),
                     scene_cfg.physics.sample_ceiling,
+                    scene_cfg.physics.fuel_interval_px,
                     false,
                 );
             }

@@ -3,6 +3,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use godot::classes::{Area2D, CircleShape2D, CollisionShape2D, Line2D, Node2D, Polygon2D};
 use godot::prelude::*;
 
+pub const FUEL_FIRST_X: f32 = 3200.0;
 const FUEL_TOP_CLEARANCE: f32 = 78.0;
 const FUEL_BOTTOM_CLEARANCE: f32 = 26.0;
 
@@ -30,7 +31,7 @@ impl FuelSystem {
             .unwrap_or(0xD1B5_4A32_D192_ED03);
         Self {
             pickups: Vec::new(),
-            next_fuel_x: 3200.0,
+            next_fuel_x: FUEL_FIRST_X,
             interval_px,
             capacity,
             current: capacity,
@@ -53,7 +54,7 @@ impl FuelSystem {
         self.drain_idle = drain_idle;
         self.drain_throttle = drain_throttle;
         self.interval_px = interval_px;
-        self.next_fuel_x = 3200.0;
+        self.next_fuel_x = FUEL_FIRST_X;
         // Advance PRNG seed each run so fuel heights vary freshly between runs.
         self.rng_state = self
             .rng_state
