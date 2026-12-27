@@ -11,6 +11,8 @@ use godot::prelude::*;
 
 use crate::logic::coin_system::build_bold_ui_font;
 
+use super::ui_components::add_milky_blur_backdrop;
+
 const FLASH_DURATION: f32 = 0.22;
 
 /// Clean photograph-style Game Over overlay displaying the captured final photograph
@@ -36,11 +38,8 @@ impl GameOverScreen {
         layer.set_process_mode(ProcessMode::ALWAYS);
         layer.set_visible(false);
 
-        let mut dim_bg = ColorRect::new_alloc();
-        dim_bg.set_anchors_preset(LayoutPreset::FULL_RECT);
-        dim_bg.set_color(Color::from_rgba(0.0, 0.0, 0.0, 0.56));
+        let mut dim_bg = add_milky_blur_backdrop(&mut layer);
         dim_bg.set_mouse_filter(MouseFilter::IGNORE);
-        layer.add_child(&dim_bg);
 
         let mut center = CenterContainer::new_alloc();
         center.set_name("GameOverCenter");
@@ -90,15 +89,15 @@ impl GameOverScreen {
         card.add_child(&photo_border);
         outer_col.add_child(&card);
 
-        // Score & Distance cleanly OUTSIDE the photograph frame.
+        // Score & Distance cleanly OUTSIDE the photograph frame (high contrast on milky blur).
         let mut stats_label = Label::new_alloc();
         stats_label.set_name("GameOverStats");
         stats_label.set_horizontal_alignment(HorizontalAlignment::CENTER);
         stats_label.set_mouse_filter(MouseFilter::IGNORE);
         stats_label.add_theme_font_override("font", &bold_font);
         stats_label.add_theme_font_size_override("font_size", 26);
-        stats_label.add_theme_color_override("font_color", Color::WHITE);
-        stats_label.add_theme_color_override("font_outline_color", Color::BLACK);
+        stats_label.add_theme_color_override("font_color", Color::BLACK);
+        stats_label.add_theme_color_override("font_outline_color", Color::WHITE);
         stats_label.add_theme_constant_override("outline_size", 5);
         outer_col.add_child(&stats_label);
 
@@ -110,9 +109,9 @@ impl GameOverScreen {
         tap_label.set_mouse_filter(MouseFilter::IGNORE);
         tap_label.add_theme_font_override("font", &bold_font);
         tap_label.add_theme_font_size_override("font_size", 20);
-        tap_label.add_theme_color_override("font_color", Color::WHITE);
-        tap_label.add_theme_color_override("font_outline_color", Color::BLACK);
-        tap_label.add_theme_constant_override("outline_size", 4);
+        tap_label.add_theme_color_override("font_color", Color::BLACK);
+        tap_label.add_theme_color_override("font_outline_color", Color::WHITE);
+        tap_label.add_theme_constant_override("outline_size", 5);
         outer_col.add_child(&tap_label);
 
         center.add_child(&outer_col);

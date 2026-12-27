@@ -1,7 +1,7 @@
 use std::f32::consts::TAU;
 
 use godot::classes::{
-    AudioStream, AudioStreamPlayer, AudioStreamWav, Node2D,
+    AudioServer, AudioStream, AudioStreamPlayer, AudioStreamWav, Node2D,
     audio_stream_wav::{Format, LoopMode},
     node::ProcessMode,
 };
@@ -27,6 +27,7 @@ pub struct AudioSystem {
     brake_player: Gd<AudioStreamPlayer>,
     smoothed_rpm: f32,
     smoothed_brake: f32,
+    muted: bool,
 }
 
 impl AudioSystem {
@@ -89,18 +90,44 @@ impl AudioSystem {
             brake_player,
             smoothed_rpm: 0.0,
             smoothed_brake: 0.0,
+            muted: false,
         }
     }
 
+    pub fn is_muted(&self) -> bool {
+        self.muted
+    }
+
+    pub fn set_muted(&mut self, muted: bool) {
+        self.muted = muted;
+        AudioServer::singleton().set_bus_mute(0, muted);
+        if muted {
+            self.stop_vehicle_loops();
+        }
+    }
+
+    pub fn toggle_mute(&mut self) -> bool {
+        let next = !self.muted;
+        self.set_muted(next);
+        next
+    }
+
     pub fn play_shutter(&mut self) {
-        self.shutter_player.play();
+        if !self.muted {
+            self.shutter_player.play();
+        }
     }
 
     pub fn play_oar_splash(&mut self) {
-        self.splash_player.play();
+        if !self.muted {
+            self.splash_player.play();
+        }
     }
 
     pub fn play_coin_pickup(&mut self, value: i32) {
+        if self.muted {
+            return;
+        }
         let pitch = match value {
             10 => 1.0,
             20 => 1.08,
@@ -112,6 +139,9 @@ impl AudioSystem {
     }
 
     pub fn play_flip_score(&mut self, combo: i32) {
+        if self.muted {
+            return;
+        }
         let pitch = (1.0 + (combo.saturating_sub(1) as f32) * 0.12).min(1.65);
         self.flip_player.set_pitch_scale(pitch);
         self.flip_player.play();
@@ -144,7 +174,7 @@ impl AudioSystem {
         wheel_speed_ratio: f32,
         vehicle_id: VehicleId,
     ) {
-        if vehicle_id == VehicleId::Boat {
+        if self.muted || vehicle_id == VehicleId::Boat {
             self.stop_vehicle_loops();
             return;
         }

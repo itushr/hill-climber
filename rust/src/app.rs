@@ -113,6 +113,7 @@ impl INode2D for TekdiGame {
             on_prev_scene: self.base().callable("prev_scene"),
             on_next_scene: self.base().callable("next_scene"),
             on_play: self.base().callable("play_game"),
+            on_toggle_sound: self.base().callable("toggle_sound"),
         };
         let on_pause = self.base().callable("toggle_pause");
         let pause_cb = PauseModalCallbacks {
@@ -192,6 +193,23 @@ impl TekdiGame {
     #[func]
     pub fn return_home(&mut self) {
         self.enter_home();
+    }
+
+    #[func]
+    pub fn toggle_sound(&mut self) {
+        let muted = self
+            .audio
+            .as_mut()
+            .map(|a| a.toggle_mute())
+            .unwrap_or(false);
+        if let Some(home) = self.home_screen.as_mut() {
+            home.set_sound_muted(muted);
+        }
+    }
+
+    #[func]
+    pub fn is_sound_muted(&self) -> bool {
+        self.audio.as_ref().map(|a| a.is_muted()).unwrap_or(false)
     }
 
     #[func]
@@ -595,6 +613,7 @@ impl TekdiGame {
             go.hide();
         }
 
+        let muted = self.audio.as_ref().map(|a| a.is_muted()).unwrap_or(false);
         if let Some(home) = self.home_screen.as_mut() {
             home.refresh(
                 self.selected_vehicle.config(),
@@ -602,6 +621,7 @@ impl TekdiGame {
                 !self.selected_vehicle.is_allowed_in(self.selected_scene),
             );
             home.set_total_coins(self.coins.total_coins());
+            home.set_sound_muted(muted);
             home.set_visible(true);
         }
     }

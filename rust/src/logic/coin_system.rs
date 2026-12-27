@@ -371,43 +371,78 @@ pub fn build_world_coin_visual(parent: &mut Node2D, value: i32, radius: f32, fon
     parent.add_child(&lbl);
 }
 
-/// Draws a sleek miniature monochrome coin emblem for the HUD and Home screen top-right badge.
+/// Draws a sleek monochrome coin of `10` for the HUD and Home screen top-right counters,
+/// matching the world coin craftsmanship (white halo, milled black bezel, crisp white ring,
+/// black face, specular glint, and bold white "10").
 pub fn build_hud_coin_icon(parent: &mut Node2D, radius: f32) {
-    // White outer outline matching the HUD text & pause button white stroke.
+    let font = build_bold_ui_font();
+
+    // Crisp outer white halo matching the HUD text & pause button white stroke.
     let mut halo = Polygon2D::new_alloc();
     halo.set_color(Color::WHITE);
-    halo.set_polygon(&ring_disc(radius + 2.0, 24));
+    halo.set_polygon(&ring_disc(radius + 2.0, 26));
     parent.add_child(&halo);
 
-    // Black outer rim.
+    // Solid black outer rim.
     let mut outer = Polygon2D::new_alloc();
     outer.set_color(Color::BLACK);
-    outer.set_polygon(&ring_disc(radius, 24));
+    outer.set_polygon(&ring_disc(radius, 26));
     parent.add_child(&outer);
+
+    // Subtle milled edge ticks around the outer black bezel.
+    let tick_count = 10usize;
+    for t in 0..tick_count {
+        let a = (t as f32) * (TAU / tick_count as f32);
+        let dir = Vector2::new(a.cos(), a.sin());
+        let mut tick = Line2D::new_alloc();
+        tick.set_default_color(Color::from_rgba(1.0, 1.0, 1.0, 0.70));
+        tick.set_width(1.1);
+        tick.set_points(&PackedVector2Array::from(&[
+            dir * (radius - 2.0),
+            dir * (radius - 0.4),
+        ]));
+        parent.add_child(&tick);
+    }
 
     // Crisp white inner ring.
     let mut inner_ring = Polygon2D::new_alloc();
     inner_ring.set_color(Color::WHITE);
-    inner_ring.set_polygon(&ring_disc(radius * 0.76, 22));
+    inner_ring.set_polygon(&ring_disc(radius - 2.1, 24));
     parent.add_child(&inner_ring);
 
-    // Black inner face.
+    // Deep black inner face.
     let mut face = Polygon2D::new_alloc();
     face.set_color(Color::BLACK);
-    face.set_polygon(&ring_disc(radius * 0.60, 20));
+    face.set_polygon(&ring_disc(radius - 3.4, 24));
     parent.add_child(&face);
 
-    // Crisp central white diamond stamp inside the coin face.
-    let d = radius * 0.34;
-    let mut stamp = Polygon2D::new_alloc();
-    stamp.set_color(Color::WHITE);
-    stamp.set_polygon(&PackedVector2Array::from(&[
-        Vector2::new(0.0, -d),
-        Vector2::new(d * 0.72, 0.0),
-        Vector2::new(0.0, d),
-        Vector2::new(-d * 0.72, 0.0),
-    ]));
-    parent.add_child(&stamp);
+    // Specular white crescent highlight along top-left rim.
+    let mut glint_pts = Vec::with_capacity(7);
+    let glint_r = radius - 4.5;
+    for i in 0..=6 {
+        let frac = (i as f32) / 6.0;
+        let a = -2.62 + frac * 0.92;
+        glint_pts.push(Vector2::new(a.cos() * glint_r, a.sin() * glint_r));
+    }
+    let mut glint = Line2D::new_alloc();
+    glint.set_default_color(Color::from_rgba(1.0, 1.0, 1.0, 0.85));
+    glint.set_width(1.1);
+    glint.set_points(&PackedVector2Array::from(glint_pts.as_slice()));
+    parent.add_child(&glint);
+
+    // Bold centered white "10" denomination.
+    let font_size = ((radius * 0.78).round() as i32).clamp(9, 13);
+    let mut lbl = Label::new_alloc();
+    lbl.set_text("10");
+    lbl.set_position(Vector2::new(-radius, -radius * 0.65));
+    lbl.set_size(Vector2::new(radius * 2.0, radius * 1.30));
+    lbl.set_horizontal_alignment(HorizontalAlignment::CENTER);
+    lbl.set_vertical_alignment(VerticalAlignment::CENTER);
+    lbl.set_mouse_filter(MouseFilter::IGNORE);
+    lbl.add_theme_font_override("font", &font);
+    lbl.add_theme_font_size_override("font_size", font_size);
+    lbl.add_theme_color_override("font_color", Color::WHITE);
+    parent.add_child(&lbl);
 }
 
 fn ring_disc(radius: f32, segments: usize) -> PackedVector2Array {

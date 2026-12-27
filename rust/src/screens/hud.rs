@@ -90,12 +90,12 @@ impl GameplayHud {
         coins_group.set_mouse_filter(MouseFilter::IGNORE);
 
         let mut coin_slot = Control::new_alloc();
-        coin_slot.set_custom_minimum_size(Vector2::new(26.0, 26.0));
+        coin_slot.set_custom_minimum_size(Vector2::new(32.0, 32.0));
         coin_slot.set_v_size_flags(SizeFlags::SHRINK_CENTER);
         coin_slot.set_mouse_filter(MouseFilter::IGNORE);
         let mut coin_icon = Node2D::new_alloc();
-        coin_icon.set_position(Vector2::new(13.0, 13.0));
-        build_hud_coin_icon(&mut coin_icon, 10.5);
+        coin_icon.set_position(Vector2::new(16.0, 16.0));
+        build_hud_coin_icon(&mut coin_icon, 13.5);
         coin_slot.add_child(&coin_icon);
         coins_group.add_child(&coin_slot);
 
