@@ -1,0 +1,170 @@
+name: Release Web Build
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag name (e.g. v1.0.0)"
+        required: true
+        default: "v1.0.0"
+
+permissions:
+  contents: write
+
+env:
+  GODOT_VERSION: "4.8-stable"
+  GODOT_TEMPLATE_DIR: "4.8.stable"
+  EMSDK_VERSION: "6.0.12"
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build-and-release-web:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchains (stable + nightly wasm32-unknown-emscripten)
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup toolchain install nightly --profile minimal --component rust-src --target wasm32-unknown-emscripten
+          rustc --version
+          rustc +nightly --version
+
+      - name: Cache Cargo registry & target
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            rust/target
+          key: ${{ runner.os }}-cargo-web-${{ hashFiles('rust/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-web-
+
+      - name: Install Emscripten ${{ env.EMSDK_VERSION }}
+        run: |
+          git clone --depth 1 https://github.com/emscripten-core/emsdk.git "$HOME/emsdk"
+          cd "$HOME/emsdk"
+          ./emsdk install "${EMSDK_VERSION}"
+          ./emsdk activate "${EMSDK_VERSION}"
+          echo "$HOME/emsdk" >> "$GITHUB_PATH"
+          echo "$HOME/emsdk/upstream/emscripten" >> "$GITHUB_PATH"
+          echo "EMSDK=$HOME/emsdk" >> "$GITHUB_ENV"
+
+      - name: Verify Emscripten
+        run: emcc --version
+
+      - name: Install Godot ${{ env.GODOT_VERSION }} and Web export templates
+        run: |
+          mkdir -p "$HOME/godot" "$HOME/.local/share/godot/export_templates/${GODOT_TEMPLATE_DIR}"
+          curl -fsSL "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}/Godot_v${GODOT_VERSION}_linux.x86_64.zip" -o /tmp/godot.zip
+          unzip -q /tmp/godot.zip -d "$HOME/godot"
+          rm -f /tmp/godot.zip
+          GODOT_BIN="$HOME/godot/Godot_v${GODOT_VERSION}_linux.x86_64"
+          chmod +x "$GODOT_BIN"
+          echo "GODOT_BIN=$GODOT_BIN" >> "$GITHUB_ENV"
+          echo "GDRUST_GODOT_BIN=$GODOT_BIN" >> "$GITHUB_ENV"
+          echo "GODOT4_BIN=$GODOT_BIN" >> "$GITHUB_ENV"
+          "$GODOT_BIN" --version
+
+          # Download only the Web export templates from the official .tpz via HTTP Range requests.
+          python3 - << 'PY'
+          import os, struct, urllib.request, zlib
+
+          version = os.environ["GODOT_VERSION"]
+          tpl_dir = os.path.expanduser(f"~/.local/share/godot/export_templates/{os.environ['GODOT_TEMPLATE_DIR']}")
+          url = f"https://github.com/godotengine/godot/releases/download/{version}/Godot_v{version}_export_templates.tpz"
+          want = {
+              "templates/version.txt",
+              "templates/web_dlink_nothreads_release.zip",
+              "templates/web_dlink_nothreads_debug.zip",
+              "templates/web_nothreads_release.zip",
+              "templates/web_nothreads_debug.zip",
+          }
+
+          with urllib.request.urlopen(urllib.request.Request(url, method="HEAD")) as resp:
+              final_url = resp.url
+              size = int(resp.headers["Content-Length"])
+
+          tail_len = min(65536, size)
+          with urllib.request.urlopen(urllib.request.Request(final_url, headers={"Range": f"bytes={size - tail_len}-{size - 1}"})) as resp:
+              tail = resp.read()
+          eocd = tail.rfind(b"PK\x05\x06")
+          cd_size, cd_offset = struct.unpack_from("<II", tail, eocd + 12)
+          with urllib.request.urlopen(urllib.request.Request(final_url, headers={"Range": f"bytes={cd_offset}-{cd_offset + cd_size - 1}"})) as resp:
+              cd = resp.read()
+
+          i = 0
+          while i < len(cd):
+              if cd[i:i+4] != b"PK\x01\x02":
+                  break
+              comp_method = struct.unpack_from("<H", cd, i + 10)[0]
+              comp_sz, uncomp_sz, fn_len, ex_len, cm_len = struct.unpack_from("<IIHHH", cd, i + 20)
+              loc_off = struct.unpack_from("<I", cd, i + 42)[0]
+              name = cd[i+46:i+46+fn_len].decode("utf-8", "replace")
+              i += 46 + fn_len + ex_len + cm_len
+              if name not in want:
+                  continue
+              out_path = os.path.join(tpl_dir, os.path.basename(name))
+              print(f"Downloading {name} ({comp_sz:,} bytes) -> {out_path}")
+              with urllib.request.urlopen(urllib.request.Request(final_url, headers={"Range": f"bytes={loc_off}-{loc_off + 30 + fn_len + 256}"})) as r:
+                  lh = r.read()
+              l_fn, l_ex = struct.unpack_from("<HH", lh, 26)
+              data_start = loc_off + 30 + l_fn + l_ex
+              with urllib.request.urlopen(urllib.request.Request(final_url, headers={"Range": f"bytes={data_start}-{data_start + comp_sz - 1}"})) as r:
+                  comp_data = r.read()
+              raw = comp_data if comp_method == 0 else zlib.decompress(comp_data, -15)
+              assert len(raw) == uncomp_sz, f"Size mismatch for {name}: {len(raw)} vs {uncomp_sz}"
+              with open(out_path, "wb") as f:
+                  f.write(raw)
+          PY
+
+      - name: Build native Linux GDExtension (for headless Godot scene packing)
+        working-directory: rust
+        run: cargo build
+
+      - name: Build WebAssembly GDExtension (single-threaded release)
+        working-directory: rust
+        run: cargo +nightly build -Zbuild-std --target wasm32-unknown-emscripten --features nothreads --release
+
+      - name: Export Godot Web build
+        run: |
+          rm -rf web
+          mkdir -p web
+          touch web/.gdignore
+          "$GODOT_BIN" --headless --path . --export-release "Web" web/index.html
+          rm -f web/.gdignore web/index.png web/index.icon.png web/index.apple-touch-icon.png web/*.import
+          ls -lh web/
+
+      - name: Package Web release archive
+        id: pkg
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; then
+            TAG="${{ github.event.inputs.tag }}"
+          fi
+          ARCHIVE="tekdi-web-${TAG}.zip"
+          (cd web && zip -r "../${ARCHIVE}" .)
+          ls -lh "${ARCHIVE}"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "archive=${ARCHIVE}" >> "$GITHUB_OUTPUT"
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ steps.pkg.outputs.tag }}"
+          ARCHIVE="${{ steps.pkg.outputs.archive }}"
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" "${ARCHIVE}" --clobber
+          else
+            gh release create "${TAG}" "${ARCHIVE}" \
+              --title "tekdi ${TAG}" \
+              --generate-notes
+          fi

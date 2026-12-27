@@ -21,5 +21,6 @@ mkdir -p "$SCRIPT_DIR/web"
 touch "$SCRIPT_DIR/web/.gdignore"
 rm -f "$SCRIPT_DIR/web/"*.import
 "$GODOT_BIN" --headless --path "$SCRIPT_DIR" --export-release "Web" "$SCRIPT_DIR/web/index.html"
+rm -f "$SCRIPT_DIR/web/index.png" "$SCRIPT_DIR/web/index.icon.png" "$SCRIPT_DIR/web/index.apple-touch-icon.png"
 
 echo "==> Done! Host the '$SCRIPT_DIR/web/' folder on any static web host."
